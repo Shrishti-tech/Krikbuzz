@@ -1,0 +1,21 @@
+{
+  "name": "krikbuzz-live",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Krikbuzz Live cricket match centre foundation",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n server,client -c green,blue \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "build": "npm run build --prefix client",
+    "test": "npm test --prefix server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
