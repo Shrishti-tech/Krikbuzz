@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Krikbuzz Live
 
 Phase 1 foundation for a cricket-first match centre. The match scoreboard is static demo content; this phase does not include live match data, ball scoring, chat, predictions, leaderboards, or AI commentary.
@@ -55,3 +56,6 @@ Signup and login return `{ "token", "user" }`. Public profiles exclude password 
 npm test
 npm run build
 ```
+=======
+# Krikbuzz
+>>>>>>> e66986f09783a1a01e5c677390cd38b6ac0619ae
