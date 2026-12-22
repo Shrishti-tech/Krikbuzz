@@ -1,5 +1,3 @@
-import { ArrowUpRight } from "lucide-react";
-
 export default function FeatureCard({ icon: Icon, number, title, description, comingSoon = false }) {
   return (
     <article className={`feature-card ${comingSoon ? "feature-card-soon" : ""}`}>
@@ -10,7 +8,6 @@ export default function FeatureCard({ icon: Icon, number, title, description, co
       <h3>{title}</h3>
       <p>{description}</p>
       {comingSoon && <span className="coming-label">COMING SOON</span>}
-      {!comingSoon && <ArrowUpRight className="feature-arrow" size={17} />}
     </article>
   );
 }

@@ -53,7 +53,7 @@ export default function SignupPage() {
     <AuthLayout mode="signup">
       <div className="form-eyebrow"><span className="eyebrow-line" /> COME ON IN</div>
       <h1 className="auth-title">Make yourself<br /><em>at home.</em></h1>
-      <p className="auth-subtitle">Get closer to every match. Your spot in the fan arena starts here.</p>
+      <p className="auth-subtitle">Create an account to follow the live simulated match, scorecards, commentary and analytics.</p>
       <form className="auth-form signup-form" onSubmit={handleSubmit} noValidate>
         <div className="field">
           <label htmlFor="name">Full name</label>

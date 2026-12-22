@@ -1,17 +1,16 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { ArrowDown, ArrowRight, BarChart3, BellRing, ChevronRight, CircleDot, Crosshair, Menu, MessageCircle, Trophy, X } from "lucide-react";
+import { Activity, ArrowDown, ArrowRight, BarChart3, ChevronRight, CircleDot, Menu, MessageCircle, X } from "lucide-react";
 import Brand from "../components/Brand";
 import FeatureCard from "../components/FeatureCard";
 import ThemeToggle from "../components/ThemeToggle";
 
 const features = [
-  { icon: CircleDot, number: "01", title: "Live, ball by ball", description: "Follow the rhythm of the match with clear, quick score updates.", comingSoon: true },
-  { icon: MessageCircle, number: "02", title: "Commentary with character", description: "A richer match-day voice, made for the moments that matter.", comingSoon: true },
-  { icon: Crosshair, number: "03", title: "Make your call", description: "Put your cricket instincts to the test with match predictions.", comingSoon: true },
-  { icon: BellRing, number: "04", title: "Fan arena", description: "Celebrate the big moments alongside fans who get it.", comingSoon: true },
-  { icon: Trophy, number: "05", title: "Your place on the board", description: "See how your cricket knowledge stacks up over the season.", comingSoon: true }
+  { icon: CircleDot, number: "01", title: "Live, ball by ball", description: "Follow an always-live simulated match with automatic scoreboard updates." },
+  { icon: MessageCircle, number: "02", title: "Ball-by-ball commentary", description: "Review delivery details, outcomes and commentary from the current match." },
+  { icon: Activity, number: "03", title: "Full scorecards", description: "Explore innings batting and bowling figures, extras and fall of wickets." },
+  { icon: BarChart3, number: "04", title: "Match analytics", description: "See scoring progression and statistics calculated from recorded deliveries." }
 ];
 
 export default function LandingPage() {
@@ -28,12 +27,12 @@ export default function LandingPage() {
           </button>
           <nav className={`main-nav ${menuOpen ? "main-nav-open" : ""}`} aria-label="Main navigation">
             <a href="#home" onClick={closeMenu}>Home</a>
-            <a href="#matches" onClick={closeMenu}>Live matches <span className="nav-soon">SOON</span></a>
+            <a href="#matches" onClick={closeMenu}>Live matches</a>
             <a href="#features" onClick={closeMenu}>Features</a>
             <div className="nav-auth">
               <ThemeToggle />
               <Link to="/login" className="nav-login" onClick={closeMenu}>Log in</Link>
-              <Link to="/signup" className="button button-green button-small" onClick={closeMenu}>Join the arena <ArrowRight size={15} /></Link>
+              <Link to="/signup" className="button button-green button-small" onClick={closeMenu}>Create account <ArrowRight size={15} /></Link>
             </div>
           </nav>
         </div>
@@ -47,12 +46,12 @@ export default function LandingPage() {
           <motion.h1 initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.08, duration: 0.55 }}>
             Feel every ball.<br /><span>Live every moment.</span>
           </motion.h1>
-          <p className="hero-description">The crack of the bat. The last-over nerves. Your cricket home is taking shape — made for fans who feel it all.</p>
+          <p className="hero-description">Follow every delivery in an always-live simulated T20, with a persistent scoreboard, match commentary, scorecards and analytics.</p>
           <div className="hero-actions">
-            <a className="button button-green" href="#matches">Enter live match <ArrowRight size={16} /></a>
-            <Link className="button button-outline" to="/signup">Join the fan arena <ChevronRight size={16} /></Link>
+            <Link className="button button-green" to="/login">Enter live match <ArrowRight size={16} /></Link>
+            <Link className="button button-outline" to="/signup">Create an account <ChevronRight size={16} /></Link>
           </div>
-          <div className="hero-footnote"><span className="footnote-dot" /> A NEW WAY TO EXPERIENCE CRICKET <span className="footnote-rule" /> PHASE ONE IS HERE</div>
+          <div className="hero-footnote"><span className="footnote-dot" /> ALWAYS-LIVE SIMULATED MATCH <span className="footnote-rule" /> EVERY BALL. EVERY EMOTION. LIVE.</div>
         </div>
 
         <div className="hero-visual">
@@ -66,43 +65,38 @@ export default function LandingPage() {
           <div className="hero-score-overlay">
             <span className="overlay-label"><i /> THE HEART OF THE GAME</span>
             <strong>ONE BALL.<br />A THOUSAND FEELINGS.</strong>
-            <span className="overlay-sub">Your match-day home is on its way.</span>
+            <span className="overlay-sub">Every delivery, followed live.</span>
           </div>
-          <div className="visual-caption"><span>01 / 05</span><span>THE STADIUM IS YOURS</span></div>
+          <div className="visual-caption"><span>LIVE</span><span>SIMULATED MATCH</span></div>
         </div>
         <a href="#matches" className="scroll-cue" aria-label="Scroll to match preview"><ArrowDown size={16} /> SCROLL TO EXPLORE</a>
       </section>
 
       <section id="matches" className="match-preview section-shell">
         <div className="section-heading">
-          <div><div className="eyebrow"><span className="eyebrow-line" /> FIRST LOOK</div><h2>The match-day <em>feeling.</em></h2></div>
-          <div className="demo-tag"><span /> VISUAL DEMO · NOT LIVE DATA</div>
+          <div><div className="eyebrow"><span className="eyebrow-line" /> THE LIVE MATCH CENTRE</div><h2>Every ball, <em>in view.</em></h2></div>
+          <div className="demo-tag"><span /> ALWAYS-LIVE SIMULATION</div>
         </div>
-        <div className="scoreboard">
-          <div className="scoreboard-top"><span className="scoreboard-series">INTERNATIONAL · MATCH PREVIEW</span><span className="demo-label">DEMO SCOREBOARD</span></div>
-          <div className="scoreboard-content">
-            <div className="team-score team-home"><span className="team-flag">IN</span><span className="team-name">INDIA</span><strong>184<span>/5</span></strong><small>20 overs</small></div>
-            <div className="score-mid"><span className="score-mid-vs">VS</span><span className="score-mid-rule" /><span className="score-mid-status">PREVIEW</span></div>
-            <div className="team-score team-away"><span className="team-flag team-flag-away">AU</span><span className="team-name">AUSTRALIA</span><strong>—<span>/—</span></strong><small>Yet to bat</small></div>
-          </div>
-          <div className="scoreboard-bottom"><span>DEMO ONLY — SCORE IS ILLUSTRATIVE, NOT A LIVE MATCH</span><span>PHASE 1 <ArrowRight size={13} /></span></div>
+        <div className="landing-live-card">
+          <div className="landing-live-copy"><span className="live-badge"><i /> ALWAYS LIVE</span><h3>India <em>vs</em> Australia</h3><p>Open the match centre to follow the current simulated score, delivery timeline, scorecard, commentary and analytics.</p></div>
+          <Link className="button button-green" to="/login">Open match centre <ArrowRight size={16} /></Link>
         </div>
-        <p className="preview-disclaimer">This is a static design preview. Live scores and match coverage are coming in a future phase.</p>
+        <p className="preview-disclaimer">Krikbuzz Live currently covers its always-live simulated match; it is not an external real-world data feed.</p>
       </section>
 
       <section id="features" className="features-section section-shell">
         <div className="section-heading">
           <div><div className="eyebrow"><span className="eyebrow-line" /> BUILT FOR THE LOVE OF IT</div><h2>More than the <em>score.</em></h2></div>
-          <p className="section-intro">The innings is just getting started. Here’s what we’re building for your next match day.</p>
+          <p className="section-intro">Follow the live simulation with connected match details that update from recorded deliveries.</p>
         </div>
         <div className="feature-grid">
           {features.map((feature) => <FeatureCard key={feature.number} {...feature} />)}
         </div>
-        <div className="build-note"><BarChart3 size={17} /><span><strong>We’re building this together.</strong> Match coverage and fan features are not active yet — we’ll be ready when the first ball is bowled.</span></div>
+        <div className="build-note"><BarChart3 size={17} /><span><strong>Every view is grounded in match data.</strong> Scoreboard, scorecard, commentary and analytics use the same persistent simulated deliveries.</span></div>
       </section>
 
       <section className="closing-band">
-        <div className="closing-inner"><div><div className="eyebrow eyebrow-light"><span className="eyebrow-line" /> YOUR SEAT IS WAITING</div><h2>The next great<br />innings starts <em>here.</em></h2></div><Link to="/signup" className="button button-green">Claim your seat <ArrowRight size={17} /></Link></div>
+        <div className="closing-inner"><div><div className="eyebrow eyebrow-light"><span className="eyebrow-line" /> YOUR MATCH CENTRE</div><h2>Follow every<br />delivery <em>live.</em></h2></div><Link to="/signup" className="button button-green">Create your account <ArrowRight size={17} /></Link></div>
       </section>
 
       <footer className="site-footer">

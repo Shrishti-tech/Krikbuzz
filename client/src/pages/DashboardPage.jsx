@@ -50,7 +50,7 @@ export default function DashboardPage() {
         <div className="sidebar-label">MATCH CENTRE</div>
         <nav className="sidebar-nav" aria-label="Dashboard navigation">
           <Link className="sidebar-link active" to="/dashboard" onClick={() => setMenuOpen(false)}><Activity size={17} /> Live Matches</Link>
-          <span className="sidebar-link disabled"><Trophy size={17} /> Leaderboard <span>SOON</span></span>
+          <span className="sidebar-link disabled"><Trophy size={17} /> Leaderboard <span>UPCOMING</span></span>
         </nav>
         <div className="sidebar-bottom">
           <button type="button" className="sidebar-link logout-link" onClick={handleLogout}><X size={17} /> Sign out</button>
