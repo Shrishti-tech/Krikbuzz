@@ -3,6 +3,7 @@ const cors = require("cors");
 const helmet = require("helmet");
 const { getEnv } = require("./config/env");
 const authRoutes = require("./routes/authRoutes");
+const matchRoutes = require("./routes/matchRoutes");
 const { notFound, errorHandler } = require("./middleware/errorHandler");
 
 function createApp() {
@@ -15,6 +16,7 @@ function createApp() {
 
   app.get("/api/health", (req, res) => res.json({ status: "ok" }));
   app.use("/api/auth", authRoutes);
+  app.use("/api/matches", matchRoutes);
   app.use(notFound);
   app.use(errorHandler);
 

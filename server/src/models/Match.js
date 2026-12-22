@@ -10,7 +10,26 @@ const matchSchema = new mongoose.Schema(
     },
     status: { type: String, enum: ["scheduled", "live", "completed"], default: "scheduled", required: true },
     currentInnings: { type: Number, min: 1, default: 1 },
-    currentSeq: { type: Number, min: 0, default: 0 }
+    inningsIdentifier: { type: Number, min: 1, default: 1 },
+    matchCycle: { type: Number, min: 1, default: 1 },
+    currentSeq: { type: Number, min: 0, default: 0 },
+    simulated: { type: Boolean, default: true },
+    inningsRuns: { type: Number, min: 0, default: 0 },
+    inningsWickets: { type: Number, min: 0, max: 10, default: 0 },
+    legalBalls: { type: Number, min: 0, default: 0 },
+    target: { type: Number, min: 0, default: null },
+    battingTeam: { type: String, default: "India" },
+    bowlingTeam: { type: String, default: "Australia" },
+    battingOrder: { type: [String], default: [] },
+    bowlers: { type: [String], default: [] },
+    strikerIndex: { type: Number, min: 0, default: 0 },
+    nonStrikerIndex: { type: Number, min: 0, default: 1 },
+    nextBatterIndex: { type: Number, min: 0, default: 2 },
+    striker: { type: String, default: "" },
+    nonStriker: { type: String, default: "" },
+    currentBowler: { type: String, default: "" },
+    bowlerIndex: { type: Number, min: 0, default: 0 },
+    completed: { type: Boolean, default: false }
   },
   { timestamps: true }
 );

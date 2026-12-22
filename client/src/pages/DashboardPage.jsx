@@ -5,6 +5,7 @@ import Brand from "../components/Brand";
 import { useAuthStore } from "../store/authStore";
 import { useToast } from "../components/Toast";
 import ThemeToggle from "../components/ThemeToggle";
+import { useLiveMatch } from "../hooks/useLiveMatch";
 
 const upcoming = [
   { icon: CircleDot, title: "Live match centre", detail: "Ball-by-ball coverage", status: "IN THE WORKS" },
@@ -12,10 +13,26 @@ const upcoming = [
   { icon: Trophy, title: "Season leaderboard", detail: "Back your cricket knowledge", status: "IN THE WORKS" }
 ];
 
+function commentaryFor(delivery) {
+  if (delivery.wicket) return `WICKET! ${delivery.scoreboard?.battingTeam || "The batting team"} lose another wicket.`;
+  if (!delivery.isLegal && delivery.extras > 0) return delivery.extras === 1 ? "Wide ball. One extra run." : "No ball. One extra run.";
+  if (delivery.runs >= 6) return "SIX! Six runs from this delivery.";
+  if (delivery.runs >= 4) return "FOUR! Four runs added to the batting team total.";
+  if (delivery.runs === 0) return "Dot ball. No runs scored.";
+  if (delivery.runs === 1) return "One run added.";
+  if (delivery.runs === 2) return "Two runs added.";
+  return "Three runs added.";
+}
+
 export default function DashboardPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const { user, logout } = useAuthStore();
   const toast = useToast();
+  const liveStore = useLiveMatch("demo");
+  const connectionState = liveStore((state) => state.connectionState);
+  const scoreboard = liveStore((state) => state.scoreboard);
+  const recentDeliveries = liveStore((state) => state.recentDeliveries);
+  const lastSeq = liveStore((state) => state.lastSeq);
   function handleLogout() {
     logout();
     toast("You’ve been signed out.");
@@ -52,10 +69,44 @@ export default function DashboardPage() {
             <span className="greeting-date"><CalendarDays size={15} /> PHASE ONE · FOUNDATION</span>
           </div>
 
-          <section id="match-preview" className="dashboard-match">
-            <div className="dashboard-match-top"><div><div className="eyebrow eyebrow-light"><span className="eyebrow-line" /> YOUR NEXT MATCH DAY</div><h2>Every great innings<br />starts <em>somewhere.</em></h2></div><span className="preview-stamp">VISUAL PREVIEW</span></div>
-            <div className="dashboard-match-score"><div><span className="match-code">IN</span><span className="match-team">INDIA</span><strong>184<span>/5</span></strong><small>20 overs</small></div><span className="dashboard-vs">VS</span><div><span className="match-code match-code-gold">AU</span><span className="match-team">AUSTRALIA</span><strong>—<span>/—</span></strong><small>Yet to bat</small></div></div>
-            <div className="dashboard-match-foot"><span><Clock3 size={14} /> STATIC DEMO — NOT LIVE MATCH DATA</span><span>LIVE CENTRE <span className="muted-soon">COMING SOON</span></span></div>
+          <section id="match-preview" className="dashboard-match live-match">
+            <div className="dashboard-match-top">
+              <div>
+                <div className="eyebrow eyebrow-light"><span className="eyebrow-line" /> T20 SIMULATION · DEMO</div>
+                <h2>India <em>vs</em> Australia</h2>
+              </div>
+              <div className="live-match-status"><span className="live-badge"><i /> LIVE</span><span className={connectionState === "Live" ? "connection-live" : ""}>{connectionState}</span></div>
+            </div>
+            {scoreboard ? (
+              <>
+                <div className="dashboard-match-score live-match-score">
+                  <div><span className="match-code">IN</span><span className="match-team">{scoreboard.battingTeam}</span><strong>{scoreboard.runs}<span>/{scoreboard.wickets}</span></strong><small>{scoreboard.overs} overs · RR {scoreboard.currentRunRate}</small></div>
+                  <span className="dashboard-vs">VS</span>
+                  <div><span className="match-code match-code-gold">AU</span><span className="match-team">{scoreboard.bowlingTeam}</span><strong>{scoreboard.target ? "T" : "—"}<span>{scoreboard.target ? scoreboard.target : ""}</span></strong><small>{scoreboard.target ? `RRR ${scoreboard.requiredRunRate || "—"}` : "Yet to bat"}</small></div>
+                </div>
+                <div className="live-match-meta">
+                  <span>STRIKE <strong>{scoreboard.striker || "—"}</strong></span>
+                  <span>NON-STRIKE <strong>{scoreboard.nonStriker || "—"}</strong></span>
+                  <span>BOWLER <strong>{scoreboard.bowler || "—"}</strong></span>
+                  <span>SEQ <strong>{lastSeq}</strong></span>
+                </div>
+                <div className="recent-deliveries" aria-label="Recent deliveries">
+                  {recentDeliveries.length === 0 ? <span className="delivery-empty">Catching up with deliveries…</span> : recentDeliveries.slice(0, 8).map((delivery) => (
+                    <span key={delivery.seq} className={`delivery-ball delivery-${delivery.wicket ? "wicket" : delivery.runs >= 6 ? "six" : delivery.runs >= 4 ? "four" : delivery.isLegal ? "neutral" : "extra"}`} title={`Sequence ${delivery.seq}`}>
+                      {delivery.wicket ? "W" : !delivery.isLegal ? (delivery.extras === 1 ? "WD/NB" : "EX") : delivery.runs === 0 ? "•" : delivery.runs}
+                    </span>
+                  ))}
+                </div>
+                <div className="commentary-feed" aria-live="polite">
+                  {recentDeliveries.slice(0, 5).map((delivery) => (
+                    <div key={`commentary-${delivery.seq}`}><span>#{delivery.seq}</span>{commentaryFor(delivery)}</div>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="live-match-loading"><span className="spinner" /> Waiting for the first delivery…</div>
+            )}
+            <div className="dashboard-match-foot"><span><Clock3 size={14} /> SIMULATED MATCH — NOT REAL-WORLD LIVE DATA</span><span>DELIVERY <strong>#{lastSeq}</strong></span></div>
           </section>
 
           <section id="coming-soon" className="dashboard-upcoming">

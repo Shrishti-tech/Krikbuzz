@@ -302,6 +302,26 @@ button { color: inherit; }
 .dashboard-footer-note > svg { flex: 0 0 auto; color: var(--green); }
 .dashboard-footer-note a { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; color: #a5b1bf; white-space: nowrap; }
 .dashboard-menu-toggle, .sidebar-scrim { display: none; }
+.live-match-status { display: flex; align-items: end; flex-direction: column; gap: 6px; color: #8c9aa9; font-size: 9px; }
+.live-badge { display: inline-flex; align-items: center; gap: 5px; color: #e9f7ee; font: 700 9px "Barlow Condensed",sans-serif; letter-spacing: .12em; }
+.live-badge i { width: 6px; height: 6px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 12px rgba(34,197,94,.8); animation: livePulse 1.4s ease-in-out infinite; }
+.connection-live { color: var(--green); }
+.live-match-loading { min-height: 120px; display: flex; align-items: center; justify-content: center; gap: 8px; color: #9aa7b5; font-size: 11px; }
+.live-match-meta { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; margin: 0 0 12px; }
+.live-match-meta span { min-width: 0; padding: 8px; border: 1px solid rgba(148,163,184,.12); color: #7f8c9c; font: 700 8px "Barlow Condensed",sans-serif; letter-spacing: .08em; }
+.live-match-meta strong { display: block; overflow: hidden; margin-top: 3px; color: #dbe5ee; font-size: 9px; letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
+.recent-deliveries { position: relative; z-index: 1; display: flex; gap: 7px; margin: 0 0 10px; }
+.delivery-ball { width: 31px; height: 31px; flex: 0 0 31px; display: grid; place-items: center; border: 1px solid #64748b; border-radius: 50%; color: #d9e1e8; font: 700 9px "Barlow Condensed",sans-serif; animation: scoreIn .28s ease-out; }
+.delivery-four { border-color: #60a5fa; background: rgba(59,130,246,.18); color: #93c5fd; }
+.delivery-six { border-color: #22c55e; background: rgba(34,197,94,.18); color: #86efac; }
+.delivery-wicket { border-color: #ef4444; background: rgba(239,68,68,.18); color: #fca5a5; }
+.delivery-extra { border-color: #f59e0b; background: rgba(245,158,11,.15); color: #fcd34d; }
+.delivery-empty { color: #8391a1; font-size: 9px; }
+.commentary-feed { position: relative; z-index: 1; display: grid; gap: 5px; margin: 0 0 12px; }
+.commentary-feed div { display: flex; gap: 8px; color: #aab6c3; font-size: 9px; }
+.commentary-feed div span { color: var(--green); font: 700 8px "Barlow Condensed",sans-serif; }
+@keyframes livePulse { 50% { opacity: .45; } }
+@keyframes scoreIn { from { opacity: 0; transform: scale(.72); } to { opacity: 1; transform: scale(1); } }
 .toast-region { position: fixed; right: 20px; bottom: 20px; z-index: 100; display: grid; gap: 8px; }
 .toast { min-width: 280px; max-width: min(390px,calc(100vw - 32px)); display: flex; align-items: center; gap: 10px; padding: 13px 14px; border: 1px solid rgba(34,197,94,.26); background: #13231e; color: #d7e5dc; box-shadow: 0 10px 35px rgba(0,0,0,.3); font-size: 11px; }
 .toast > svg { flex: 0 0 auto; color: var(--green); }
@@ -449,6 +469,8 @@ body[data-theme="light"] .brand-wordmark small { color: #526579; }
   .match-team { font-size: 8px; }
   .dashboard-match-score strong { font-size: 26px; }
   .dashboard-match-score strong span { font-size: 16px; }
+  .live-match-meta { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .recent-deliveries { overflow: hidden; }
   .dashboard-match-foot { font-size: 7px; }
   .dashboard-upcoming { margin-top: 31px; }
   .dashboard-section-title { align-items: start; flex-direction: column; gap: 9px; }

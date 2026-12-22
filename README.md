@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # Krikbuzz Live
 
 Phase 1 foundation for a cricket-first match centre. The match scoreboard is static demo content; this phase does not include live match data, ball scoring, chat, predictions, leaderboards, or AI commentary.
@@ -56,6 +55,16 @@ Signup and login return `{ "token", "user" }`. Public profiles exclude password 
 npm test
 npm run build
 ```
-=======
-# Krikbuzz
->>>>>>> e66986f09783a1a01e5c677390cd38b6ac0619ae
+
+## Phase 2: Simulated live cricket
+
+The backend automatically initializes match ID `demo` and generates a delivery every three seconds. The match uses India versus Australia and is explicitly marked as a simulation.
+
+- REST match list: `GET /api/matches`
+- Match snapshot: `GET /api/matches/demo`
+- Replay: `GET /api/matches/demo/balls?since=102`
+- Scorecard: `GET /api/matches/demo/scorecard`
+- Admin delivery trigger: `POST /api/matches/demo/simulate` with `Authorization: Bearer <admin-token>`
+- WebSocket replay/live stream: `ws://localhost:5000/ws?matchId=demo&since=0`
+
+The scoring engine counts only wides and no-balls as illegal deliveries. Wides and no-balls do not consume the six legal deliveries in an over. An innings ends after 120 legal deliveries, ten wickets, or a successful chase. Match cycles restart automatically after the second innings. This implementation uses a simplified batting/bowling statistic model and deterministic UI commentary.
