@@ -51,7 +51,13 @@ function createInitialState(matchId = "demo", cycle = 1) {
     nonStriker: INDIA_BATTING[1],
     currentBowler: AUSTRALIA_BOWLERS[0],
     bowlerIndex: 0,
-    completed: false
+    completed: false,
+    format: "T20",
+    result: "",
+    playingXI: {
+      India: INDIA_BATTING,
+      Australia: AUSTRALIA_BATTING
+    }
   };
 }
 
@@ -167,6 +173,10 @@ function applyDelivery(match, random = Math.random) {
   }
 
   if (cycleRestarted) {
+    const winningMargin = state.inningsRuns >= (state.target || 0)
+      ? `${state.battingTeam} won`
+      : `${state.bowlingTeam} won`;
+    state.result = winningMargin;
     resetMatchForInnings(match, state);
   }
 

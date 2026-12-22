@@ -1,119 +1,114 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
-import { Activity, ArrowRight, Bell, CalendarDays, CircleDot, Clock3, Home, LogOut, Menu, MessageCircle, Settings, Trophy, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { Activity, ArrowRight, Menu, RefreshCw, Trophy, X } from "lucide-react";
 import Brand from "../components/Brand";
-import { useAuthStore } from "../store/authStore";
-import { useToast } from "../components/Toast";
 import ThemeToggle from "../components/ThemeToggle";
+import { useAuthStore } from "../store/authStore";
 import { useLiveMatch } from "../hooks/useLiveMatch";
-
-const upcoming = [
-  { icon: CircleDot, title: "Live match centre", detail: "Ball-by-ball coverage", status: "IN THE WORKS" },
-  { icon: MessageCircle, title: "Fan arena", detail: "Match-day conversation", status: "IN THE WORKS" },
-  { icon: Trophy, title: "Season leaderboard", detail: "Back your cricket knowledge", status: "IN THE WORKS" }
-];
-
-function commentaryFor(delivery) {
-  if (delivery.wicket) return `WICKET! ${delivery.scoreboard?.battingTeam || "The batting team"} lose another wicket.`;
-  if (!delivery.isLegal && delivery.extras > 0) return delivery.extras === 1 ? "Wide ball. One extra run." : "No ball. One extra run.";
-  if (delivery.runs >= 6) return "SIX! Six runs from this delivery.";
-  if (delivery.runs >= 4) return "FOUR! Four runs added to the batting team total.";
-  if (delivery.runs === 0) return "Dot ball. No runs scored.";
-  if (delivery.runs === 1) return "One run added.";
-  if (delivery.runs === 2) return "Two runs added.";
-  return "Three runs added.";
-}
+import { api } from "../services/api";
 
 export default function DashboardPage() {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [matches, setMatches] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const { user, logout } = useAuthStore();
-  const toast = useToast();
+  const navigate = useNavigate();
   const liveStore = useLiveMatch("demo");
   const connectionState = liveStore((state) => state.connectionState);
   const scoreboard = liveStore((state) => state.scoreboard);
-  const recentDeliveries = liveStore((state) => state.recentDeliveries);
-  const lastSeq = liveStore((state) => state.lastSeq);
+
+  async function loadMatches() {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await api.get("/matches");
+      setMatches(response.data.matches || []);
+    } catch {
+      setError("Live match data could not be loaded.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadMatches();
+  }, []);
+
   function handleLogout() {
     logout();
-    toast("You’ve been signed out.");
+    navigate("/login");
   }
+
   const firstName = user?.name?.trim().split(/\s+/)[0] || "Fan";
-  const initials = user?.name?.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "K";
+  const initials = user?.name?.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "KF";
 
   return (
     <div className="dashboard-page">
       <aside className={`dashboard-sidebar ${menuOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-brand"><Brand /></div>
-        <div className="sidebar-label">YOUR ARENA</div>
+        <div className="sidebar-label">MATCH CENTRE</div>
         <nav className="sidebar-nav" aria-label="Dashboard navigation">
-          <a className="sidebar-link active" href="#overview" onClick={() => setMenuOpen(false)}><Home size={17} /> Overview</a>
-          <a className="sidebar-link disabled" href="#match-preview" onClick={(event) => event.preventDefault()}><Activity size={17} /> Match centre <span>SOON</span></a>
-          <a className="sidebar-link disabled" href="#coming-soon" onClick={(event) => event.preventDefault()}><Trophy size={17} /> Fan features <span>SOON</span></a>
+          <Link className="sidebar-link active" to="/dashboard" onClick={() => setMenuOpen(false)}><Activity size={17} /> Live Matches</Link>
+          <span className="sidebar-link disabled"><Trophy size={17} /> Leaderboard <span>SOON</span></span>
         </nav>
         <div className="sidebar-bottom">
-          <div className="sidebar-note"><span className="note-ball"><CircleDot size={13} /></span><span><strong>First innings</strong><small>We’re building your arena.</small></span></div>
-          <button type="button" className="sidebar-link logout-link" onClick={handleLogout}><LogOut size={17} /> Sign out</button>
+          <button type="button" className="sidebar-link logout-link" onClick={handleLogout}><X size={17} /> Sign out</button>
         </div>
       </aside>
 
       <div className="dashboard-main">
         <header className="dashboard-topbar">
           <button type="button" className="dashboard-menu-toggle" onClick={() => setMenuOpen((open) => !open)} aria-label={menuOpen ? "Close menu" : "Open menu"}>{menuOpen ? <X /> : <Menu />}</button>
-          <div className="breadcrumb">YOUR ARENA <span>/</span> OVERVIEW</div>
-          <div className="topbar-profile"><ThemeToggle /><button type="button" className="notification-button" aria-label="Notifications (coming soon)"><Bell size={17} /><i /></button><div className="profile-divider" /><span className="profile-name">{user?.name}</span><span className="avatar">{initials}</span></div>
+          <div className="breadcrumb">LIVE MATCHES</div>
+          <div className="topbar-profile"><ThemeToggle /><span className="profile-name">{user?.name}</span><span className="avatar">{initials}</span></div>
         </header>
 
-        <main id="overview" className="dashboard-content">
+        <main className="dashboard-content">
           <div className="dashboard-greeting">
-            <div><div className="eyebrow"><span className="eyebrow-line" /> YOUR MATCH-DAY STARTS HERE</div><h1>Good to have you,<br /><em>{firstName}.</em></h1><p>Your seat is ready. The rest of the arena is taking shape.</p></div>
-            <span className="greeting-date"><CalendarDays size={15} /> PHASE ONE · FOUNDATION</span>
+            <div><div className="eyebrow"><span className="eyebrow-line" /> LIVE NOW</div><h1>Every ball,<br /><em>{firstName}.</em></h1><p>Follow the always-live simulated match centre.</p></div>
           </div>
 
-          <section id="match-preview" className="dashboard-match live-match">
-            <div className="dashboard-match-top">
-              <div>
-                <div className="eyebrow eyebrow-light"><span className="eyebrow-line" /> T20 SIMULATION · DEMO</div>
-                <h2>India <em>vs</em> Australia</h2>
-              </div>
-              <div className="live-match-status"><span className="live-badge"><i /> LIVE</span><span className={connectionState === "Live" ? "connection-live" : ""}>{connectionState}</span></div>
-            </div>
-            {scoreboard ? (
-              <>
-                <div className="dashboard-match-score live-match-score">
-                  <div><span className="match-code">IN</span><span className="match-team">{scoreboard.battingTeam}</span><strong>{scoreboard.runs}<span>/{scoreboard.wickets}</span></strong><small>{scoreboard.overs} overs · RR {scoreboard.currentRunRate}</small></div>
-                  <span className="dashboard-vs">VS</span>
-                  <div><span className="match-code match-code-gold">AU</span><span className="match-team">{scoreboard.bowlingTeam}</span><strong>{scoreboard.target ? "T" : "—"}<span>{scoreboard.target ? scoreboard.target : ""}</span></strong><small>{scoreboard.target ? `RRR ${scoreboard.requiredRunRate || "—"}` : "Yet to bat"}</small></div>
-                </div>
-                <div className="live-match-meta">
-                  <span>STRIKE <strong>{scoreboard.striker || "—"}</strong></span>
-                  <span>NON-STRIKE <strong>{scoreboard.nonStriker || "—"}</strong></span>
-                  <span>BOWLER <strong>{scoreboard.bowler || "—"}</strong></span>
-                  <span>SEQ <strong>{lastSeq}</strong></span>
-                </div>
-                <div className="recent-deliveries" aria-label="Recent deliveries">
-                  {recentDeliveries.length === 0 ? <span className="delivery-empty">Catching up with deliveries…</span> : recentDeliveries.slice(0, 8).map((delivery) => (
-                    <span key={delivery.seq} className={`delivery-ball delivery-${delivery.wicket ? "wicket" : delivery.runs >= 6 ? "six" : delivery.runs >= 4 ? "four" : delivery.isLegal ? "neutral" : "extra"}`} title={`Sequence ${delivery.seq}`}>
-                      {delivery.wicket ? "W" : !delivery.isLegal ? (delivery.extras === 1 ? "WD/NB" : "EX") : delivery.runs === 0 ? "•" : delivery.runs}
-                    </span>
-                  ))}
-                </div>
-                <div className="commentary-feed" aria-live="polite">
-                  {recentDeliveries.slice(0, 5).map((delivery) => (
-                    <div key={`commentary-${delivery.seq}`}><span>#{delivery.seq}</span>{commentaryFor(delivery)}</div>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <div className="live-match-loading"><span className="spinner" /> Waiting for the first delivery…</div>
-            )}
-            <div className="dashboard-match-foot"><span><Clock3 size={14} /> SIMULATED MATCH — NOT REAL-WORLD LIVE DATA</span><span>DELIVERY <strong>#{lastSeq}</strong></span></div>
-          </section>
+          {loading && <div className="matches-grid" aria-label="Loading matches">{[1, 2, 3].map((item) => <div className="match-card skeleton-card" key={item}><span /><span /><span /></div>)}</div>}
+          {error && <div className="match-error"><div><strong>Unable to load matches</strong><p>{error}</p></div><button className="button button-outline button-small" type="button" onClick={loadMatches}><RefreshCw size={15} /> Retry</button></div>}
+          {!loading && !error && matches.length === 0 && <div className="match-empty"><strong>No live matches</strong><p>There are no matches available from the backend.</p></div>}
 
-          <section id="coming-soon" className="dashboard-upcoming">
-            <div className="dashboard-section-title"><div><div className="eyebrow"><span className="eyebrow-line" /> THE INNINGS AHEAD</div><h2>On the <em>horizon.</em></h2></div><span className="section-count">03 FEATURES IN PROGRESS</span></div>
-            <div className="upcoming-grid">{upcoming.map(({ icon: Icon, title, detail, status }, index) => <article className="upcoming-card" key={title}><span className="upcoming-icon"><Icon size={19} /></span><span className="upcoming-index">0{index + 1}</span><h3>{title}</h3><p>{detail}</p><div className="upcoming-status"><span />{status}</div></article>)}</div>
+          {!loading && !error && matches.length > 0 && (
+            <section className="matches-grid" aria-label="Available matches">
+              {matches.map((match) => (
+                <article className={`match-card ${match.matchId === "demo" ? "featured-match" : ""}`} key={match.matchId}>
+                  {match.matchId === "demo" && <span className="featured-label">ALWAYS-LIVE DEMO</span>}
+                  <div className="match-card-top"><span>{match.format || "T20"}</span><span className={`match-card-status status-${match.status}`}><i /> {match.status === "live" ? "LIVE" : match.status}</span></div>
+                  <div className="match-card-teams">
+                    {match.teams?.map((team) => <div key={team.name}><span className="team-avatar">{team.shortName}</span><strong>{team.name}</strong></div>)}
+                  </div>
+                  <div className="match-card-score">
+                    {match.matchId === "demo" && scoreboard ? (
+                      <>
+                        <strong>{scoreboard.runs}<em>/{scoreboard.wickets}</em></strong>
+                        <span>{scoreboard.overs} overs · CRR {scoreboard.currentRunRate}</span>
+                        {scoreboard.target && <span>Target {scoreboard.target} · RRR {scoreboard.requiredRunRate}</span>}
+                      </>
+                    ) : (
+                      <><strong>{match.inningsRuns || 0}<em>/{match.inningsWickets || 0}</em></strong><span>{match.status === "completed" ? (match.result || "Match completed") : "Match centre available"}</span></>
+                    )}
+                  </div>
+                  <div className="match-card-foot">
+                    <span className={connectionState === "Live" ? "connection-live" : ""}><i /> {match.matchId === "demo" ? connectionState : "REST data"}</span>
+                    <Link className="button button-green button-small" to={`/matches/${encodeURIComponent(match.matchId)}`}>View Match <ArrowRight size={14} /></Link>
+                  </div>
+                </article>
+              ))}
+            </section>
+          )}
+
+          <section className="dashboard-upcoming">
+            <div className="dashboard-section-title"><div><div className="eyebrow"><span className="eyebrow-line" /> FUTURE FEATURES</div><h2>Upcoming.</h2></div></div>
+            <div className="upcoming-grid">
+              <article className="upcoming-card"><Trophy size={18} /><h3>Leaderboard</h3><p>Season standings and fan rankings.</p><div className="upcoming-status">UPCOMING</div></article>
+              <article className="upcoming-card"><Activity size={18} /><h3>Ask the Match</h3><p>Cricket assistance powered by match data.</p><div className="upcoming-status">UPCOMING</div></article>
+            </div>
           </section>
-          <div className="dashboard-footer-note"><Settings size={14} /><span>This is the foundation. Match coverage and fan features will arrive in upcoming phases.</span><Link to="/">Explore the homepage <ArrowRight size={14} /></Link></div>
         </main>
       </div>
       {menuOpen && <button className="sidebar-scrim" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}

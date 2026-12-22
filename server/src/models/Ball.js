@@ -14,6 +14,7 @@ const ballSchema = new mongoose.Schema({
   extraType: { type: String, enum: ["none", "wide", "noball", "bye", "legbye"], default: "none" },
   isLegal: { type: Boolean, required: true, default: true },
   wicket: { type: Boolean, required: true, default: false },
+  bowlerWicket: { type: Boolean, required: true, default: false },
   dismissalType: { type: String, enum: ["none", "bowled", "caught", "lbw", "runout", "stumped"], default: "none" },
   scoreAfterBall: {
     runs: { type: Number, required: true, min: 0 },

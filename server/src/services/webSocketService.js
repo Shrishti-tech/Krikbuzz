@@ -106,6 +106,10 @@ class MatchWebSocketServer {
       runs: ball.runs,
       extras: ball.extras,
       wicket: ball.wicket,
+      extraType: ball.extraType,
+      dismissalType: ball.dismissalType,
+      bowlerWicket: ball.bowlerWicket,
+      matchCycle: ball.matchCycle,
       isLegal: ball.isLegal,
       scoreboard
     };

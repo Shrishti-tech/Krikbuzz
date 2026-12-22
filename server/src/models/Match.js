@@ -29,7 +29,14 @@ const matchSchema = new mongoose.Schema(
     nonStriker: { type: String, default: "" },
     currentBowler: { type: String, default: "" },
     bowlerIndex: { type: Number, min: 0, default: 0 },
-    completed: { type: Boolean, default: false }
+    completed: { type: Boolean, default: false },
+    format: { type: String, default: "T20" },
+    result: { type: String, default: "" },
+    playingXI: {
+      type: Map,
+      of: [String],
+      default: {}
+    }
   },
   { timestamps: true }
 );

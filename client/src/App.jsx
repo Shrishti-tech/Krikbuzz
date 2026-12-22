@@ -10,6 +10,7 @@ import LandingPage from "./pages/LandingPage";
 import LoginPage from "./pages/LoginPage";
 import SignupPage from "./pages/SignupPage";
 import DashboardPage from "./pages/DashboardPage";
+import MatchCentrePage from "./pages/MatchCentrePage";
 
 function App() {
   const { token, setUser, setLoading, logout } = useAuthStore();
@@ -41,6 +42,10 @@ function App() {
         <Route
           path="/dashboard"
           element={<ProtectedRoute><DashboardPage /></ProtectedRoute>}
+        />
+        <Route
+          path="/matches/:matchId"
+          element={<ProtectedRoute><MatchCentrePage /></ProtectedRoute>}
         />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

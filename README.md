@@ -1,6 +1,6 @@
 # Krikbuzz Live
 
-Phase 1 foundation for a cricket-first match centre. The match scoreboard is static demo content; this phase does not include live match data, ball scoring, chat, predictions, leaderboards, or AI commentary.
+Krikbuzz Live is a production-oriented MERN cricket match centre. It includes JWT authentication, role-based admin controls, an always-live simulated T20 match, persistent deliveries, WebSocket replay, scorecards, commentary, analytics, and a responsive match-centre UI.
 
 ## Requirements
 
@@ -68,3 +68,16 @@ The backend automatically initializes match ID `demo` and generates a delivery e
 - WebSocket replay/live stream: `ws://localhost:5000/ws?matchId=demo&since=0`
 
 The scoring engine counts only wides and no-balls as illegal deliveries. Wides and no-balls do not consume the six legal deliveries in an over. An innings ends after 120 legal deliveries, ten wickets, or a successful chase. Match cycles restart automatically after the second innings. This implementation uses a simplified batting/bowling statistic model and deterministic UI commentary.
+
+## Phase 3 match centre
+
+- Live dashboard: `GET /api/matches`
+- Match snapshot: `GET /api/matches/:id`
+- Replay: `GET /api/matches/:id/balls?since=<seq>`
+- Scorecard: `GET /api/matches/:id/scorecard`
+- Analytics: `GET /api/matches/:id/analytics`
+- Cursor commentary: `GET /api/matches/:id/commentary?limit=20&cursor=<seq>&filter=all`
+- Protected admin trigger: `POST /api/matches/:id/simulate`
+- WebSocket: `/ws?matchId=<id>&since=<seq>`
+
+Frontend routes include `/dashboard` and `/matches/:matchId`. Set `VITE_API_URL` in the client environment for an external API origin; the WebSocket URL is derived from that origin and uses `wss:` when the API uses `https:`. Set `CLIENT_ORIGIN` to one browser origin or a comma-separated origin list.

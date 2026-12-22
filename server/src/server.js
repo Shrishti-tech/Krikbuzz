@@ -18,6 +18,18 @@ async function start() {
   app.locals.matchRuntime = simulator;
   await simulator.start();
   server.listen(env.PORT, () => console.log(`Krikbuzz API listening on port ${env.PORT}`));
+
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`${signal} received, shutting down gracefully`);
+    webSocketServer.close();
+    simulator.stop();
+    server.close(() => process.exit(0));
+  };
+  process.once("SIGINT", () => shutdown("SIGINT"));
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
 }
 
 start().catch((error) => {

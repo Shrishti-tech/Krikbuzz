@@ -11,7 +11,13 @@ function createApp() {
   const env = getEnv();
 
   app.use(helmet());
-  app.use(cors({ origin: env.CLIENT_ORIGIN }));
+  const origins = env.CLIENT_ORIGIN.split(",").map((origin) => origin.trim()).filter(Boolean);
+  app.use(cors({
+    origin(origin, callback) {
+      if (!origin || origins.includes("*") || origins.includes(origin)) return callback(null, true);
+      return callback(new Error("Origin is not allowed"));
+    }
+  }));
   app.use(express.json({ limit: "10kb" }));
 
   app.get("/api/health", (req, res) => res.json({ status: "ok" }));

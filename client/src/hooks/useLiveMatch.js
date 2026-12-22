@@ -27,13 +27,48 @@ export function useLiveMatch(matchId = "demo") {
     async function catchUp() {
       setConnectionState("Catching up");
       const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
-      const since = useLiveMatchStore.getState().lastSeq;
+      const state = useLiveMatchStore.getState();
+      const since = state.matchId === matchId ? state.lastSeq : 0;
+      const reconnectingMatch = state.matchId === matchId && state.lastSeq > 0;
+      if (state.matchId !== matchId) {
+        useLiveMatchStore.setState({ matchId, scoreboard: null, recentDeliveries: [], lastSeq: 0 });
+      }
       try {
         const response = await fetch(`${apiUrl}/matches/${encodeURIComponent(matchId)}?`);
         if (response.ok) {
           const snapshot = await response.json();
           if (snapshot?.scoreboard) {
             useLiveMatchStore.setState({ scoreboard: snapshot.scoreboard });
+          }
+          const watermark = snapshot?.match?.currentSeq;
+          if (!reconnectingMatch && Number.isSafeInteger(watermark)) {
+            useLiveMatchStore.setState({ lastSeq: watermark });
+          }
+          if (reconnectingMatch && Number.isSafeInteger(watermark) && watermark > since) {
+            const replayResponse = await fetch(`${apiUrl}/matches/${encodeURIComponent(matchId)}/balls?since=${since}`);
+            if (replayResponse.ok) {
+              const replay = await replayResponse.json();
+              for (const ball of replay.balls || []) {
+                applyDelivery({
+                  type: "ball",
+                  seq: ball.seq,
+                  matchId: ball.matchId,
+                  innings: ball.innings,
+                  matchCycle: ball.matchCycle,
+                  over: ball.over,
+                  ball: ball.ball,
+                  batsman: ball.batsman,
+                  bowler: ball.bowler,
+                  runs: ball.runs,
+                  extras: ball.extras,
+                  extraType: ball.extraType,
+                  wicket: ball.wicket,
+                  dismissalType: ball.dismissalType,
+                  isLegal: ball.isLegal,
+                  scoreboard: useLiveMatchStore.getState().scoreboard
+                });
+              }
+            }
           }
         }
       } catch {

@@ -41,13 +41,21 @@ router.get("/:id/balls", asyncHandler(async (req, res) => {
 }));
 
 router.get("/:id/scorecard", asyncHandler(async (req, res) => {
-  const match = await matchService.getMatch(req.params.id);
-  if (!match) {
-    const error = new Error("Match not found.");
-    error.status = 404;
-    throw error;
-  }
-  res.json({ matchId: req.params.id, scoreboard: matchService.buildScoreboard(match) });
+  res.json(await matchService.getScorecard(req.params.id));
+}));
+
+router.get("/:id/analytics", asyncHandler(async (req, res) => {
+  res.json(await matchService.getAnalytics(req.params.id));
+}));
+
+router.get("/:id/commentary", asyncHandler(async (req, res) => {
+  const data = await matchService.getCommentary(req.params.id, {
+    cursor: Number(req.query.cursor || 0),
+    limit: Number(req.query.limit || 20),
+    filter: req.query.filter || "all",
+    matchCycle: req.query.matchCycle
+  });
+  res.json(data);
 }));
 
 router.post("/:id/simulate", authenticate, authorize("admin"), asyncHandler(async (req, res) => {
