@@ -56,6 +56,8 @@ npm test
 npm run build
 ```
 
+`npm test` runs unit tests, the 50-client WebSocket load test and MongoDB integration tests (`server/tests/match.integration.test.js`). The integration tests need a running MongoDB: by default they use `mongodb://127.0.0.1:27017`, create a throwaway `krikbuzz-test-*` database and drop it afterwards. Set `MONGODB_TEST_URI` to use another server; it must point at a disposable database.
+
 ## Phase 2: Simulated live cricket
 
 The backend automatically initializes match ID `demo` and generates a delivery every three seconds. The match uses India versus Australia and is explicitly marked as a simulation.
@@ -71,13 +73,48 @@ The scoring engine counts only wides and no-balls as illegal deliveries. Wides a
 
 ## Phase 3 match centre
 
+### API
+
 - Live dashboard: `GET /api/matches`
 - Match snapshot: `GET /api/matches/:id`
 - Replay: `GET /api/matches/:id/balls?since=<seq>`
-- Scorecard: `GET /api/matches/:id/scorecard`
-- Analytics: `GET /api/matches/:id/analytics`
-- Cursor commentary: `GET /api/matches/:id/commentary?limit=20&cursor=<seq>&filter=all`
-- Protected admin trigger: `POST /api/matches/:id/simulate`
-- WebSocket: `/ws?matchId=<id>&since=<seq>`
+- Scorecard: `GET /api/matches/:id/scorecard`: batting (runs, balls, 4s, 6s, strike rate, dismissal), players yet to bat, bowling (overs, runs, wickets, economy, wides, no-balls), extras breakdown and fall of wickets for each innings of the current match cycle
+- Analytics: `GET /api/matches/:id/analytics`: runs progression, runs per over, scoring breakdown and match statistics for each innings of the current cycle
+- Commentary: `GET /api/matches/:id/commentary?limit=20&cursor=<seq>&filter=all|boundaries|wickets|extras&matchCycle=<n>`: newest first. Pass the returned `nextCursor` to load older deliveries; it is `null` on the last page. `limit` is clamped to 1–100.
+- Protected admin trigger: `POST /api/matches/:id/simulate` (admins only: 401 without a token, 403 for fans)
+- WebSocket: `/ws?matchId=<id>&since=<seq>` replays deliveries after `since`, then streams live deliveries
 
-Frontend routes include `/dashboard` and `/matches/:matchId`. Set `VITE_API_URL` in the client environment for an external API origin; the WebSocket URL is derived from that origin and uses `wss:` when the API uses `https:`. Set `CLIENT_ORIGIN` to one browser origin or a comma-separated origin list.
+Unknown match IDs return `404` from every match endpoint.
+
+### Scoring rules
+
+- Wides are not balls faced; no-balls are.
+- Byes and leg byes are not charged to the bowler.
+- Only bowled, caught, lbw and stumped are bowler wickets; run-outs dismiss the batter without crediting the bowler.
+- The sixth legal ball of an over belongs to that over and to its bowler.
+- The chase target includes the runs scored off the first innings' final ball.
+
+### Frontend
+
+Routes: `/`, `/login`, `/signup`, `/dashboard` and `/matches/:matchId`. The match centre has five tabs: Overview, Scorecard, Commentary, Analytics and Match Info. The scoreboard updates over the WebSocket; after a disconnect the client reconnects with exponential backoff and replays missed deliveries by sequence number.
+
+Every route is lazy-loaded, and the Analytics tab loads Recharts only when it is first opened, so the landing, login and signup pages never download chart code. Production build sizes (minified):
+
+| Chunk | Before | After |
+| --- | --- | --- |
+| Main entry (`index-*.js`) | 884.94 kB (270.98 kB gzip) | 370.64 kB (124.68 kB gzip) |
+| Analytics tab with Recharts (`AnalyticsView-*.js`) | in main entry | 468.63 kB (134.38 kB gzip), loaded on demand |
+| Match centre page (`MatchCentrePage-*.js`) | in main entry | 14.17 kB (4.42 kB gzip) |
+
+Set `VITE_API_URL` in the client environment for an external API origin; the WebSocket URL is derived from that origin and uses `wss:` when the API uses `https:`. Set `CLIENT_ORIGIN` to one browser origin or a comma-separated origin list.
+
+### Known limitations
+
+- All match data is simulated: there is one demo match (India vs Australia) and no real-world data feed.
+- The outcome model is simplified. Each delivery has about an 18% chance of a wicket, so innings usually end all out well before 20 overs. The simulator only produces dots, runs, wides, no-balls, bowled and caught. Byes, leg byes, run-outs, lbw and stumpings are supported by the scorecard but never generated.
+- Maidens are always reported as 0. A tied chase is reported as a win for the bowling side.
+- A batter appears in the batting table only after facing a delivery; until then they are listed in `yetToBat`.
+- Deliveries replayed over the WebSocket carry a partial scoreboard (score, overs, run rate). The client keeps the other fields, such as target and players, from its last full scoreboard until the next live delivery.
+- When a match ends the next one starts immediately. Its result stays on the scoreboard, labelled "Previous match", until the following match ends.
+- The simulator and its delivery lock run in a single API process; running several API instances against one database is not supported.
+- Predictions, leaderboards, fan chat and AI commentary are not implemented yet.

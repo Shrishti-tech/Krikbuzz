@@ -1,16 +1,18 @@
 import { Navigate, Route, Routes } from "react-router-dom";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { useAuthStore } from "./store/authStore";
 import { authService } from "./services/authService";
 import { useThemeStore } from "./store/themeStore";
 import ThemeToggle from "./components/ThemeToggle";
 import { ToastProvider } from "./components/Toast";
 import ProtectedRoute from "./components/ProtectedRoute";
-import LandingPage from "./pages/LandingPage";
-import LoginPage from "./pages/LoginPage";
-import SignupPage from "./pages/SignupPage";
-import DashboardPage from "./pages/DashboardPage";
-import MatchCentrePage from "./pages/MatchCentrePage";
+
+// Route-level code splitting: each page is downloaded when first visited.
+const LandingPage = lazy(() => import("./pages/LandingPage"));
+const LoginPage = lazy(() => import("./pages/LoginPage"));
+const SignupPage = lazy(() => import("./pages/SignupPage"));
+const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const MatchCentrePage = lazy(() => import("./pages/MatchCentrePage"));
 
 function App() {
   const { token, setUser, setLoading, logout } = useAuthStore();
@@ -35,20 +37,22 @@ function App() {
 
   return (
     <ToastProvider>
-      <Routes>
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/login" element={<><ThemeToggle floating /><LoginPage /></>} />
-        <Route path="/signup" element={<><ThemeToggle floating /><SignupPage /></>} />
-        <Route
-          path="/dashboard"
-          element={<ProtectedRoute><DashboardPage /></ProtectedRoute>}
-        />
-        <Route
-          path="/matches/:matchId"
-          element={<ProtectedRoute><MatchCentrePage /></ProtectedRoute>}
-        />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <Suspense fallback={<div className="screen-loader"><span className="spinner" />Finding your seat…</div>}>
+        <Routes>
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/login" element={<><ThemeToggle floating /><LoginPage /></>} />
+          <Route path="/signup" element={<><ThemeToggle floating /><SignupPage /></>} />
+          <Route
+            path="/dashboard"
+            element={<ProtectedRoute><DashboardPage /></ProtectedRoute>}
+          />
+          <Route
+            path="/matches/:matchId"
+            element={<ProtectedRoute><MatchCentrePage /></ProtectedRoute>}
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
     </ToastProvider>
   );
 }

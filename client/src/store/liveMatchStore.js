@@ -15,7 +15,8 @@ export const useLiveMatchStore = create(
         if (!delivery || delivery.seq <= state.lastSeq) return false;
         const nextRecent = [delivery, ...state.recentDeliveries].slice(0, 12);
         set({
-          scoreboard: delivery.scoreboard || state.scoreboard,
+          // Replayed deliveries carry a partial scoreboard; keep fields they omit.
+          scoreboard: delivery.scoreboard ? { ...state.scoreboard, ...delivery.scoreboard } : state.scoreboard,
           recentDeliveries: nextRecent,
           lastSeq: delivery.seq
         });

@@ -1,15 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Activity, ArrowLeft, Menu, Radio, RefreshCw, Shield, X } from "lucide-react";
-import {
-  BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, ReferenceLine
-} from "recharts";
 import { api } from "../services/api";
 import { useAuthStore } from "../store/authStore";
 import { useLiveMatch } from "../hooks/useLiveMatch";
 import Brand from "../components/Brand";
 import ThemeToggle from "../components/ThemeToggle";
+
+// Recharts is only downloaded when the Analytics tab is first opened.
+const AnalyticsView = lazy(() => import("../components/AnalyticsView"));
 
 const tabs = ["Overview", "Scorecard", "Commentary", "Analytics", "Match Info"];
 
@@ -160,7 +159,7 @@ export default function MatchCentrePage() {
               {current?.target && <span>RRR <strong>{current.requiredRunRate}</strong></span>}
             </div>
           </div>
-          {current?.result ? <div className="match-result">{current.result}</div> : null}
+          {current?.result ? <div className="match-result">{current.status === "live" ? `Previous match: ${current.result}` : current.result}</div> : null}
           <div className="player-strip">
             <span>STRIKER <strong>{current?.striker || "—"}</strong></span>
             <span>NON-STRIKER <strong>{current?.nonStriker || "—"}</strong></span>
@@ -210,7 +209,11 @@ export default function MatchCentrePage() {
             {nextCursor && <button className="button button-outline button-small load-older" type="button" onClick={() => loadCommentary(nextCursor)}>Load older commentary</button>}
           </section>
         )}
-        {activeTab === "Analytics" && <AnalyticsView data={selectedAnalytics} />}
+        {activeTab === "Analytics" && (
+          <Suspense fallback={<div className="mc-empty"><span className="spinner" /> Loading analytics…</div>}>
+            <AnalyticsView data={selectedAnalytics} />
+          </Suspense>
+        )}
         {activeTab === "Match Info" && <MatchInfoView match={match} current={current} />}
       </main>
     </MatchShell>
@@ -278,34 +281,6 @@ function ScorecardView({ data }) {
       {inning.fallOfWickets.length > 0 && <div className="fall-wickets">Fall of wickets: {inning.fallOfWickets.map((wicket) => `${wicket.runs}-${wicket.wickets}`).join(", ")}</div>}
     </details>
   ))}</div>;
-}
-
-function AnalyticsView({ data }) {
-  if (!data) return <div className="mc-empty">No analytics have been recorded.</div>;
-  const breakdown = [
-    ["Dots", data.breakdown.dot], ["Singles", data.breakdown.single], ["Doubles", data.breakdown.double],
-    ["Triples", data.breakdown.triple], ["Fours", data.breakdown.four], ["Sixes", data.breakdown.six], ["Extras", data.breakdown.extras]
-  ].map(([name, value]) => ({ name, value }));
-  return (
-    <div className="analytics-grid">
-      <section className="mc-card chart-card"><h2>Runs progression</h2><ResponsiveContainer width="100%" height={240}>
-        <LineChart data={data.progression}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="ball" label={{ value: "Legal ball", position: "insideBottom", offset: -4 }} /><YAxis /><Tooltip /><ReferenceLine y={0} /><Line type="monotone" dataKey="runs" stroke="#22c55e" strokeWidth={2} dot={false} />
-        </LineChart>
-      </ResponsiveContainer></section>
-      <section className="mc-card chart-card"><h2>Runs per over</h2><ResponsiveContainer width="100%" height={240}>
-        <BarChart data={data.runsPerOver}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="over" /><YAxis /><Tooltip /><Bar dataKey="runs" fill="#22c55e" />
-        </BarChart>
-      </ResponsiveContainer></section>
-      <section className="mc-card chart-card"><h2>Scoring breakdown (deliveries)</h2><ResponsiveContainer width="100%" height={240}>
-        <BarChart data={breakdown}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="name" /><YAxis allowDecimals={false} /><Tooltip /><Bar dataKey="value" fill="#3b82f6" />
-        </BarChart>
-      </ResponsiveContainer></section>
-      <section className="mc-card match-stat-grid">
-        <h2>Match statistics</h2>
-        <div><span>Boundaries<strong>{data.stats.boundaries}</strong></span><span>Extras<strong>{data.stats.extras}</strong></span><span>Dot-ball percentage<strong>{data.stats.dotBallPercentage}%</strong></span><span>Highest partnership<strong>{data.stats.highestPartnership}</strong></span><span>Best scoring over<strong>{data.stats.bestScoringOver}</strong></span><span>Legal deliveries<strong>{data.stats.totalLegalDeliveries}</strong></span></div>
-      </section>
-    </div>
-  );
 }
 
 function MatchInfoView({ match, current }) {

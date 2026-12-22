@@ -1,10 +1,12 @@
 const INDIA_BATTING = [
   "Rohit Sharma", "Yashasvi Jaiswal", "Suryakumar Yadav", "Rinku Singh",
-  "Hardik Pandya", "Rishabh Pant", "Axar Patel", "Kuldeep Yadav"
+  "Hardik Pandya", "Rishabh Pant", "Axar Patel", "Kuldeep Yadav",
+  "Jasprit Bumrah", "Arshdeep Singh", "Mohammed Siraj"
 ];
 const AUSTRALIA_BATTING = [
   "David Warner", "Travis Head", "Mitchell Marsh", "Glenn Maxwell",
-  "Josh Inglis", "Marcus Stoinis", "Pat Cummins", "Adam Zampa"
+  "Josh Inglis", "Marcus Stoinis", "Pat Cummins", "Adam Zampa",
+  "Mitchell Starc", "Josh Hazlewood", "Nathan Ellis"
 ];
 const AUSTRALIA_BOWLERS = ["Mitchell Starc", "Pat Cummins", "Josh Hazlewood", "Adam Zampa", "Glenn Maxwell"];
 const INDIA_BOWLERS = ["Jasprit Bumrah", "Arshdeep Singh", "Hardik Pandya", "Kuldeep Yadav", "Axar Patel"];
@@ -63,13 +65,15 @@ function createInitialState(matchId = "demo", cycle = 1) {
 
 function resetMatchForInnings(match, state) {
   const firstInnings = match.currentInnings === 1;
+  // Includes the runs off the innings' final delivery, which `match` does not have yet.
+  const completedInningsRuns = state.inningsRuns;
   if (firstInnings) {
     state.currentInnings = 2;
     state.inningsIdentifier = (match.matchCycle - 1) * 2 + 2;
     state.inningsRuns = 0;
     state.inningsWickets = 0;
     state.legalBalls = 0;
-    state.target = match.inningsRuns + 1;
+    state.target = completedInningsRuns + 1;
     state.battingTeam = "Australia";
     state.bowlingTeam = "India";
     state.battingOrder = AUSTRALIA_BATTING;
@@ -121,6 +125,7 @@ function applyDelivery(match, random = Math.random) {
   const runs = event.batsmanRuns + event.extras;
   const state = match.toObject ? match.toObject() : { ...match };
   const batsmanBeforeDelivery = state.striker || "";
+  const bowlerBeforeDelivery = state.currentBowler || match.currentBowler || "";
   state.inningsRuns += runs;
   if (event.isLegal) state.legalBalls += 1;
   if (event.wicket) state.inningsWickets += 1;
@@ -151,7 +156,9 @@ function applyDelivery(match, random = Math.random) {
     state.currentBowler = state.bowlers[state.bowlerIndex];
   }
 
-  const currentOver = Math.floor(state.legalBalls / 6);
+  const currentOver = event.isLegal
+    ? Math.floor((state.legalBalls - 1) / 6)
+    : Math.floor(state.legalBalls / 6);
   const ballNumber = event.isLegal
     ? (state.legalBalls % 6 || 6)
     : ((state.legalBalls % 6) + 1);
@@ -159,6 +166,12 @@ function applyDelivery(match, random = Math.random) {
     state.legalBalls >= 120 ||
     state.inningsWickets >= 10 ||
     (state.currentInnings === 2 && state.target !== null && state.inningsRuns >= state.target);
+
+  const scoreAfterBall = {
+    runs: state.inningsRuns,
+    wickets: state.inningsWickets,
+    legalBalls: state.legalBalls
+  };
 
   let cycleRestarted = false;
   if (inningsComplete) {
@@ -187,8 +200,9 @@ function applyDelivery(match, random = Math.random) {
       over: currentOver,
       ball: ballNumber,
       batsman: batsmanBeforeDelivery,
-      bowler: state.currentBowler || match.currentBowler
+      bowler: bowlerBeforeDelivery
     },
+    scoreAfterBall,
     state,
     inningsComplete,
     cycleRestarted

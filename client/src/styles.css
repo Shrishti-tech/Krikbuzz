@@ -563,9 +563,12 @@ body[data-theme="light"] .brand-wordmark small { color: #526579; }
 .match-info-grid dl { display: grid; grid-template-columns: 120px 1fr; gap: 10px; }.match-info-grid dt { color: var(--muted); }.match-info-grid dd { margin: 0; }.match-info-grid p { color: var(--muted); line-height: 1.7; }
 .mc-scrim { display: none; }
 body[data-theme="light"] .match-centre-page,body[data-theme="light"] .mc-header { background: #edf2f5; }body[data-theme="light"] .mc-header { background: rgba(245,248,250,.96); }body[data-theme="light"] .scoreboard-panel,body[data-theme="light"] .mc-card,body[data-theme="light"] .match-card { background: #f8fafc; }body[data-theme="light"] .scoreboard-panel-top,body[data-theme="light"] .player-strip,body[data-theme="light"] .table-wrap th,body[data-theme="light"] .table-wrap td { color: #526579; }
+/* The match-centre header links do not fit below ~1050px: use the menu layout. */
+@media (max-width: 1050px) {
+  .mc-header { height: 58px; gap: 10px; padding: 0 12px; }.mc-menu-button { display: grid; place-items: center; width: 32px; height: 32px; }.mc-nav { position: fixed; z-index: 35; left: 0; top: 58px; width: 260px; height: calc(100vh - 58px); display: none; align-items: flex-start; flex-direction: column; padding: 20px; background: var(--ink-2); }.mc-nav.open { display: flex; }.mc-header-actions .mc-profile { display: none; }.mc-header-actions button:last-child { display: none; }
+}
 @media (max-width: 760px) {
   .matches-grid { grid-template-columns: 1fr; }.match-card { min-height: 0; }
-  .mc-header { height: 58px; gap: 10px; padding: 0 12px; }.mc-menu-button { display: grid; place-items: center; width: 32px; height: 32px; }.mc-nav { position: fixed; z-index: 35; left: 0; top: 58px; width: 260px; height: calc(100vh - 58px); display: none; align-items: flex-start; flex-direction: column; padding: 20px; background: var(--ink-2); }.mc-nav.open { display: flex; }.mc-header-actions .mc-profile { display: none; }.mc-header-actions button:last-child { display: none; }
   .mc-scrim { display: block; position: fixed; z-index: 32; inset: 58px 0 0 0; border: 0; background: rgba(0,0,0,.5); }
   .match-centre { padding: 18px 12px 40px; }.mc-heading { align-items: flex-start; }.mc-status-row { flex-direction: column; align-items: end; }.simulation-label { font-size: 8px; }
   .scoreboard-main { grid-template-columns: 1fr; min-height: 0; padding: 16px 12px; }.score-team { grid-template-columns: 44px minmax(0,1fr) auto; }.score-team .team-avatar { width: 44px; height: 44px; }.score-team b { font-size: 44px; }.score-meta { grid-template-columns: repeat(2,minmax(0,1fr)); }.player-strip { grid-template-columns: repeat(2,minmax(0,1fr)); }

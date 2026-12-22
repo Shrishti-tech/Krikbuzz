@@ -1,11 +1,30 @@
 const Match = require("../models/Match");
 const Ball = require("../models/Ball");
-const { createInitialState, applyDelivery, oversFromBalls, runRate } = require("./scoringService");
+const {
+  createInitialState, applyDelivery, oversFromBalls, runRate, INDIA_BATTING, AUSTRALIA_BATTING
+} = require("./scoringService");
+
+const FULL_BATTING_ORDERS = { India: INDIA_BATTING, Australia: AUSTRALIA_BATTING };
+
+// Repairs demo matches stored before the batting orders held a full XI: with only
+// eight batters the striker became empty after the seventh wicket and every later
+// delivery failed validation, stalling the simulator.
+async function repairBattingOrder(match) {
+  const fullOrder = FULL_BATTING_ORDERS[match.battingTeam];
+  if (!fullOrder || (match.battingOrder || []).length >= fullOrder.length) return match;
+  const update = { battingOrder: fullOrder, playingXI: { India: INDIA_BATTING, Australia: AUSTRALIA_BATTING } };
+  if (!match.striker && match.nextBatterIndex < fullOrder.length) {
+    update.striker = fullOrder[match.nextBatterIndex];
+    update.strikerIndex = match.nextBatterIndex;
+    update.nextBatterIndex = match.nextBatterIndex + 1;
+  }
+  return Match.findOneAndUpdate({ matchId: match.matchId }, { $set: update }, { returnDocument: "after" });
+}
 
 async function initializeDemoMatch() {
   let match = await Match.findOne({ matchId: "demo" });
   if (!match) match = await Match.create(createInitialState("demo", 1));
-  return match;
+  return repairBattingOrder(match);
 }
 
 async function getMatch(matchId) {
@@ -38,8 +57,10 @@ async function getCommentary(matchId, { since = 0, limit = 20, cursor = 0, filte
   if (filter === "boundaries") query.$or = [{ runs: { $gte: 4 } }];
   if (filter === "wickets") query.wicket = true;
   if (filter === "extras") query.extras = { $gt: 0 };
-  const deliveries = await Ball.find(query).sort({ seq: -1 }).limit(Math.min(Math.max(Number(limit) || 20, 1), 100)).lean();
-  return { deliveries, nextCursor: deliveries.length ? deliveries[deliveries.length - 1].seq : null };
+  const pageSize = Math.min(Math.max(Number(limit) || 20, 1), 100);
+  const deliveries = await Ball.find(query).sort({ seq: -1 }).limit(pageSize).lean();
+  const hasMore = deliveries.length === pageSize;
+  return { deliveries, nextCursor: hasMore ? deliveries[deliveries.length - 1].seq : null };
 }
 
 function oversFromBallCount(balls) {
@@ -67,18 +88,22 @@ async function getScorecard(matchId) {
     const battingTeam = inningsIdentifier % 2 === 1
       ? match.teams?.[0]?.name || "India"
       : match.teams?.[1]?.name || "Australia";
-    const battingOrder = match.playingXI?.[battingTeam] || [];
+    const playingXI = match.playingXI;
+    const battingOrder = (playingXI?.get ? playingXI.get(battingTeam) : playingXI?.[battingTeam]) || [];
     const batterStats = new Map();
     for (const batter of battingOrder) {
       batterStats.set(batter, { name: batter, runs: 0, balls: 0, fours: 0, sixes: 0, dismissed: null, notOut: true });
     }
 
+    const batted = new Set();
     for (const delivery of deliveries) {
+      batted.add(delivery.batsman);
       if (!batterStats.has(delivery.batsman)) {
         batterStats.set(delivery.batsman, { name: delivery.batsman, runs: 0, balls: 0, fours: 0, sixes: 0, dismissed: null, notOut: true });
       }
       const batter = batterStats.get(delivery.batsman);
-      if (delivery.isLegal) batter.balls += 1;
+      // A no-ball counts as a ball faced by the batter; a wide does not.
+      if (delivery.extraType !== "wide") batter.balls += 1;
       const batsmanRuns = Math.max(delivery.runs - (delivery.extras || 0), 0);
       batter.runs += batsmanRuns;
       if (batsmanRuns === 4) batter.fours += 1;
@@ -117,7 +142,8 @@ async function getScorecard(matchId) {
     innings.push({
       inningsIdentifier,
       team: battingTeam,
-      batting: Array.from(batterStats.values()).map((batter) => ({
+      yetToBat: Array.from(batterStats.keys()).filter((name) => !batted.has(name)),
+      batting: Array.from(batterStats.values()).filter((batter) => batted.has(batter.name)).map((batter) => ({
         ...batter,
         strikeRate: batter.balls ? ((batter.runs * 100) / batter.balls).toFixed(2) : "0.00"
       })),
@@ -187,7 +213,7 @@ async function getAnalytics(matchId) {
       }
       progression.push({
         ball: legalBallIndex,
-        label: `${Math.floor((legalBallIndex - 1) / 6)}.${(legalBallIndex - 1) % 6 + 1}`,
+        label: legalBallIndex ? `${Math.floor((legalBallIndex - 1) / 6)}.${(legalBallIndex - 1) % 6 + 1}` : "0.0",
         runs: cumulativeRuns,
         wicket: ball.wicket ? cumulativeRuns : null
       });
@@ -252,11 +278,7 @@ async function generateDelivery(matchId, random = Math.random) {
       wicket: event.wicket,
       bowlerWicket,
       dismissalType: event.dismissalType,
-      scoreAfterBall: {
-        runs: result.state.inningsRuns,
-        wickets: result.state.inningsWickets,
-        legalBalls: result.state.legalBalls
-      }
+      scoreAfterBall: result.scoreAfterBall
     });
 
     const stateFields = { ...result.state };
@@ -327,6 +349,7 @@ function buildScoreboard(match) {
 
 module.exports = {
   initializeDemoMatch,
+  repairBattingOrder,
   getMatch,
   getMatches,
   getBalls,
