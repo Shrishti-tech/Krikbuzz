@@ -5,6 +5,7 @@ const { getEnv } = require("./config/env");
 const authRoutes = require("./routes/authRoutes");
 const matchRoutes = require("./routes/matchRoutes");
 const predictionChatRoutes = require("./routes/predictionChatRoutes");
+const adminRoutes = require("./routes/adminRoutes");
 const { notFound, errorHandler } = require("./middleware/errorHandler");
 
 function createApp() {
@@ -23,6 +24,7 @@ function createApp() {
 
   app.get("/api/health", (req, res) => res.json({ status: "ok" }));
   app.use("/api/auth", authRoutes);
+  app.use("/api/admin", adminRoutes);
   app.use("/api/matches", matchRoutes);
   app.use("/api/matches", predictionChatRoutes);
   app.use(notFound);

@@ -29,6 +29,8 @@ export const useLiveMatchStore = create(
       leaderboardCurrentUser: null,
       chatMessages: [],
       chatNextCursor: null,
+      aiCommentaries: [],
+      inningsSummaries: [],
       setConnectionState: (connectionState) => set({ connectionState }),
       setPredictionWindow: (predictionWindow) => set({ predictionWindow }),
       setMyPredictions: (predictions) => set({ myPredictions: predictions.slice(0, MAX_PREDICTIONS) }),
@@ -53,6 +55,18 @@ export const useLiveMatchStore = create(
       },
       // Merges recovered history with what is shown, without duplicates, in seq order.
       mergeChatMessages: (messages) => set({ chatMessages: mergeChat(get().chatMessages, messages) }),
+      mergeAiCommentaries: (commentaries) => {
+        const byKey = new Map(get().aiCommentaries.map((item) => [`${item.matchId}:${item.matchCycle}:${item.innings}:${item.seq}`, item]));
+        for (const item of commentaries) {
+          if (item.commentary) byKey.set(`${item.matchId}:${item.matchCycle}:${item.innings}:${item.seq}`, item);
+        }
+        set({ aiCommentaries: [...byKey.values()].slice(-200) });
+      },
+      upsertInningsSummary: (summary) => {
+        const key = `${summary.matchId}:${summary.matchCycle}:${summary.innings}`;
+        const summaries = get().inningsSummaries.filter((item) => `${item.matchId}:${item.matchCycle}:${item.innings}` !== key);
+        set({ inningsSummaries: [...summaries, summary].slice(-30) });
+      },
       applyDelivery: (delivery) => {
         const state = get();
         if (!delivery || delivery.seq <= state.lastSeq) return false;
@@ -78,7 +92,9 @@ export const useLiveMatchStore = create(
         predictionWindow: state.predictionWindow,
         myPredictions: state.myPredictions,
         leaderboard: state.leaderboard,
-        chatMessages: state.chatMessages
+        chatMessages: state.chatMessages,
+        aiCommentaries: state.aiCommentaries,
+        inningsSummaries: state.inningsSummaries
       })
     }
   )

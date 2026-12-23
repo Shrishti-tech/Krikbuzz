@@ -9,6 +9,7 @@ export default function FanChatPanel({ matchId = "demo", connectionState }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [moderationMode, setModerationMode] = useState("deterministic");
   const messages = useLiveMatchStore((state) => state.chatMessages);
   const nextCursor = useLiveMatchStore((state) => state.chatNextCursor);
   const listRef = useRef(null);
@@ -22,6 +23,16 @@ export default function FanChatPanel({ matchId = "demo", connectionState }) {
     const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
     if (nearBottom) list.scrollTop = list.scrollHeight;
   }, [messages]);
+
+  useEffect(() => {
+    let active = true;
+    api.get(`/matches/${encodeURIComponent(matchId)}/chat/status`).then((response) => {
+      if (active) setModerationMode(response.data.mode);
+    }).catch(() => {
+      if (active) setModerationMode("deterministic");
+    });
+    return () => { active = false; };
+  }, [matchId]);
 
   async function loadOlder() {
     if (!nextCursor || loadingOlder) return;
@@ -91,7 +102,7 @@ export default function FanChatPanel({ matchId = "demo", connectionState }) {
         <div className="chat-compose-footer"><span>{text.length}/500</span><button className="button button-green button-small" type="submit" disabled={!text.trim() || sending}><Send size={14} /> {sending ? "Sending…" : "Send"}</button></div>
       </form>
       {error && <p className="phase4-error" role="alert">{error}</p>}
-      <p className="chat-guidelines">Keep it respectful. Messages are checked by basic community moderation.</p>
+      <p className="chat-guidelines">Keep it respectful. Messages are checked by {moderationMode === "groq" ? "AI-assisted moderation and safety filters" : "deterministic community safety filters"}. Posts are paused if active AI moderation is unavailable.</p>
     </section>
   );
 }

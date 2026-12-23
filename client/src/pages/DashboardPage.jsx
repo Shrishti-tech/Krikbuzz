@@ -103,9 +103,9 @@ export default function DashboardPage() {
           )}
 
           <section className="dashboard-upcoming">
-            <div className="dashboard-section-title"><div><div className="eyebrow"><span className="eyebrow-line" /> FUTURE FEATURES</div><h2>Upcoming.</h2></div></div>
+            <div className="dashboard-section-title"><div><div className="eyebrow"><span className="eyebrow-line" /> MATCH ASSISTANT</div><h2>Ask the Match.</h2></div></div>
             <div className="upcoming-grid">
-              <article className="upcoming-card"><Activity size={18} /><h3>Ask the Match</h3><p>Cricket assistance powered by match data.</p><div className="upcoming-status">UPCOMING</div></article>
+              <Link className="upcoming-card" to="/matches/demo?tab=ask"><Activity size={18} /><h3>Ask the Match</h3><p>Get answers grounded in this match's score and player statistics.</p><div className="upcoming-status">OPEN MATCH ASSISTANT</div></Link>
             </div>
           </section>
         </main>

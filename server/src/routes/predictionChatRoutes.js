@@ -9,6 +9,8 @@ const ChatMessage = require("../models/ChatMessage");
 const Match = require("../models/Match");
 const { moderateChat } = require("../services/moderationService");
 const { ChatRateLimiter } = require("../services/chatRateLimiter");
+const { aiService } = require("../services/aiService");
+const { moderateWithAI } = require("../services/chatModerationService");
 
 const router = express.Router();
 const chatLimiter = new ChatRateLimiter();
@@ -33,6 +35,7 @@ function toPublicMessage(message) {
     messageSeq: message.messageSeq,
     displayName: message.displayName,
     text: message.text,
+    moderationProvider: message.moderationProvider || "deterministic",
     createdAt: message.createdAt
   };
 }
@@ -154,6 +157,24 @@ router.post("/:id/chat", authenticate, asyncHandler(async (req, res) => {
     error.reason = moderation.reason;
     throw error;
   }
+  let moderationProvider = "deterministic";
+  if (aiService.env.AI_CHAT_MODERATION_ENABLED && aiService.isConfigured()) {
+    try {
+      const aiModeration = await moderateWithAI(parsed.data.text);
+      if (!aiModeration.allowed) {
+        const error = new Error("Message rejected by community moderation.");
+        error.status = 422;
+        error.reason = aiModeration.reason || "other";
+        throw error;
+      }
+      moderationProvider = "groq";
+    } catch (error) {
+      if (error.status === 422) throw error;
+      const unavailable = new Error("Chat moderation is temporarily unavailable. Please try again.");
+      unavailable.status = 503;
+      throw unavailable;
+    }
+  }
 
   const allocated = await Match.findOneAndUpdate(
     { matchId: req.params.id },
@@ -171,7 +192,8 @@ router.post("/:id/chat", authenticate, asyncHandler(async (req, res) => {
       messageSeq: allocated.chatSeq,
       clientMessageId,
       moderationStatus: moderation.moderationStatus,
-      moderationReason: moderation.reason
+      moderationReason: moderation.reason,
+      moderationProvider
     });
   } catch (error) {
     // Two concurrent retries with the same clientMessageId: the loser returns the winner.
@@ -202,6 +224,12 @@ router.get("/:id/chat", asyncHandler(async (req, res) => {
     messages: ordered.map(toPublicMessage),
     nextCursor: messages.length === limit ? ordered[0]?.messageSeq || null : null
   });
+}));
+
+router.get("/:id/chat/status", asyncHandler(async (req, res) => {
+  await requireMatch(req.params.id);
+  const aiModerationActive = aiService.env.AI_CHAT_MODERATION_ENABLED && aiService.isConfigured();
+  res.json({ mode: aiModerationActive ? "groq" : "deterministic" });
 }));
 
 module.exports = router;

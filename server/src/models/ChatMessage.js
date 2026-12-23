@@ -11,7 +11,8 @@ const chatMessageSchema = new mongoose.Schema(
     // Optional client-generated ID: a retried submission returns the stored message.
     clientMessageId: { type: String, trim: true, maxlength: 64, default: undefined },
     moderationStatus: { type: String, enum: ["approved", "rejected"], default: "approved" },
-    moderationReason: { type: String, default: null }
+    moderationReason: { type: String, default: null },
+    moderationProvider: { type: String, enum: ["deterministic", "groq"], default: "deterministic" }
   },
   { timestamps: { createdAt: true, updatedAt: false } }
 );

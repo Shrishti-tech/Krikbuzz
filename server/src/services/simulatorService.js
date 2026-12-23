@@ -1,4 +1,6 @@
 const matchService = require("./matchService");
+const commentaryService = require("./commentaryService");
+const inningsSummaryService = require("./inningsSummaryService");
 
 class MatchSimulator {
   constructor(webSocketServer, options = {}) {
@@ -44,9 +46,12 @@ class MatchSimulator {
     }
     this.deliveryLock = true;
     try {
-      return await matchService.generateDelivery(matchId, Math.random, (event) => {
+      const delivery = await matchService.generateDelivery(matchId, Math.random, (event) => {
         if (this.webSocketServer) this.webSocketServer.broadcast(event).catch(() => {});
       });
+      commentaryService.enqueueCommentary(delivery, this.webSocketServer);
+      inningsSummaryService.enqueueInningsSummary({ ...delivery, webSocketServer: this.webSocketServer });
+      return delivery;
     } finally {
       this.deliveryLock = false;
     }

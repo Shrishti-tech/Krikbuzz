@@ -8,7 +8,14 @@ const envSchema = z.object({
   CLIENT_ORIGIN: z.string().min(1).default("http://localhost:5173"),
   MONGODB_URI: z.string().min(1, "MONGODB_URI is required"),
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
-  JWT_EXPIRES_IN: z.string().default("7d")
+  JWT_EXPIRES_IN: z.string().default("7d"),
+  AI_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
+  AI_CHAT_MODERATION_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
+  GROQ_API_KEY: z.string().trim().default(""),
+  GROQ_MODEL: z.string().trim().min(1).default("llama-3.3-70b-versatile"),
+  AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
+  AI_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(6),
+  AI_MAX_QUEUE: z.coerce.number().int().min(1).max(1000).default(100)
 });
 
 function getEnv() {

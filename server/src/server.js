@@ -6,6 +6,9 @@ const { MatchWebSocketServer } = require("./services/webSocketService");
 const { MatchSimulator } = require("./services/simulatorService");
 const { initializeDemoMatch } = require("./services/matchService");
 const predictionService = require("./services/predictionService");
+const commentaryService = require("./services/commentaryService");
+const inningsSummaryService = require("./services/inningsSummaryService");
+const InningsSummary = require("./models/InningsSummary");
 
 async function start() {
   const env = getEnv();
@@ -18,9 +21,16 @@ async function start() {
   webSocketServer.startHeartbeat();
   const simulator = new MatchSimulator(webSocketServer);
   app.locals.matchRuntime = simulator;
-  await simulator.start();
+  await InningsSummary.init();
   await predictionService.recoverUnsettledPredictions();
-  server.listen(env.PORT, () => console.log(`Krikbuzz API listening on port ${env.PORT}`));
+  await simulator.start();
+  server.listen(env.PORT, () => {
+    console.log(`Krikbuzz API listening on port ${env.PORT}`);
+    commentaryService.recoverPendingCommentary(webSocketServer)
+      .catch((error) => console.error("Commentary recovery failed:", error.message));
+    inningsSummaryService.recoverCompletedInnings()
+      .catch((error) => console.error("Innings summary recovery failed:", error.message));
+  });
 
   let shuttingDown = false;
   const shutdown = (signal) => {

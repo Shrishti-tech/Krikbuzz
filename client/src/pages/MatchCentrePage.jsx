@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Activity, ArrowLeft, Menu, Radio, RefreshCw, Shield, X } from "lucide-react";
 import { api } from "../services/api";
 import { useAuthStore } from "../store/authStore";
@@ -9,11 +9,13 @@ import ThemeToggle from "../components/ThemeToggle";
 import PredictionPanel from "../components/PredictionPanel";
 import FanChatPanel from "../components/FanChatPanel";
 import LeaderboardPanel from "../components/LeaderboardPanel";
+import AskMatchPanel from "../components/AskMatchPanel";
+import { useLiveMatchStore } from "../store/liveMatchStore";
 
 // Recharts is only downloaded when the Analytics tab is first opened.
 const AnalyticsView = lazy(() => import("../components/AnalyticsView"));
 
-const tabs = ["Overview", "Scorecard", "Commentary", "Analytics", "Match Info", "Predictions", "Fan Arena", "Leaderboard"];
+const tabs = ["Overview", "Scorecard", "Commentary", "Analytics", "Match Info", "Predictions", "Fan Arena", "Leaderboard", "Ask the Match"];
 
 function oversLabel(balls) {
   return `${Math.floor((balls || 0) / 6)}.${(balls || 0) % 6}`;
@@ -30,15 +32,17 @@ function deliveryLabel(delivery) {
 
 export default function MatchCentrePage() {
   const { matchId } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
   const liveStore = useLiveMatch(matchId);
   const connectionState = liveStore((state) => state.connectionState);
   const scoreboard = liveStore((state) => state.scoreboard);
   const recentDeliveries = liveStore((state) => state.recentDeliveries);
+  const aiCommentaries = liveStore((state) => state.aiCommentaries);
   const lastSeq = liveStore((state) => state.lastSeq);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState("Overview");
+  const [activeTab, setActiveTab] = useState(() => searchParams.get("tab") === "ask" ? "Ask the Match" : "Overview");
   const [match, setMatch] = useState(null);
   const [scorecard, setScorecard] = useState(null);
   const [analytics, setAnalytics] = useState(null);
@@ -63,6 +67,7 @@ export default function MatchCentrePage() {
       setScorecard(scorecardResponse.data);
       setAnalytics(analyticsResponse.data);
       setCommentary(commentaryResponse.data.deliveries || []);
+      useLiveMatchStore.getState().mergeAiCommentaries((commentaryResponse.data.deliveries || []).filter((delivery) => delivery.commentary));
       setNextCursor(commentaryResponse.data.nextCursor);
     } catch (requestError) {
       setError(requestError.response?.status === 404 ? "This match could not be found." : "The match centre could not load.");
@@ -74,6 +79,10 @@ export default function MatchCentrePage() {
   useEffect(() => {
     loadMatch();
   }, [matchId]);
+
+  useEffect(() => {
+    if (searchParams.get("tab") === "ask") setActiveTab("Ask the Match");
+  }, [searchParams]);
 
   useEffect(() => {
     if (!lastSeq) return;
@@ -195,7 +204,7 @@ export default function MatchCentrePage() {
             </section>
             <section className="mc-card">
               <h2>Latest commentary</h2>
-              <CommentaryList deliveries={recentDeliveries} compact />
+              <CommentaryList deliveries={recentDeliveries} compact aiCommentaries={aiCommentaries} />
             </section>
           </div>
         )}
@@ -208,7 +217,7 @@ export default function MatchCentrePage() {
                 <button key={filter} type="button" className={commentaryFilter === filter ? "active" : ""} onClick={() => setCommentaryFilter(filter)}>{filter}</button>
               ))}
             </div>
-            <CommentaryList deliveries={commentary} />
+            <CommentaryList deliveries={commentary} aiCommentaries={aiCommentaries} />
             {nextCursor && <button className="button button-outline button-small load-older" type="button" onClick={() => loadCommentary(nextCursor)}>Load older commentary</button>}
           </section>
         )}
@@ -221,6 +230,7 @@ export default function MatchCentrePage() {
         {activeTab === "Predictions" && <PredictionPanel matchId={matchId} scoreboard={current} />}
         {activeTab === "Fan Arena" && <FanChatPanel matchId={matchId} connectionState={connectionState} />}
         {activeTab === "Leaderboard" && <LeaderboardPanel matchId={matchId} />}
+        {activeTab === "Ask the Match" && <AskMatchPanel matchId={matchId} />}
       </main>
     </MatchShell>
   );
@@ -236,7 +246,7 @@ function MatchShell({ children, menuOpen, setMenuOpen, user, logout, navigate, c
           <Link to="/dashboard" onClick={() => setMenuOpen(false)}>Live Matches</Link>
           <span className="nav-current">Match Centre</span>
           <Link to="/leaderboard">Leaderboard</Link>
-          <span>Ask the Match <small>UPCOMING</small></span>
+          <span>Ask the Match</span>
         </nav>
         <div className="mc-header-actions"><ThemeToggle /><span className="mc-profile">{user?.name}</span><button type="button" onClick={() => { logout(); navigate("/login"); }}>Logout</button></div>
       </header>
@@ -256,14 +266,15 @@ function DeliveryTimeline({ deliveries }) {
   ))}</div>;
 }
 
-function CommentaryList({ deliveries, compact = false }) {
+function CommentaryList({ deliveries, compact = false, aiCommentaries = [] }) {
   if (!deliveries.length) return <div className="mc-empty">No commentary available.</div>;
+  const commentaryBySeq = new Map(aiCommentaries.filter((item) => item.matchId === deliveries[0]?.matchId).map((item) => [`${item.matchCycle}:${item.innings}:${item.seq}`, item.commentary]));
   return <div className={compact ? "commentary-list compact" : "commentary-list"}>{deliveries.map((delivery) => (
     <article key={`${delivery.seq}-${delivery._id || ""}`}>
       <span className={`commentary-ball commentary-${delivery.wicket ? "wicket" : delivery.runs >= 6 ? "six" : delivery.runs >= 4 ? "four" : !delivery.isLegal ? "extra" : "neutral"}`}>
         {deliveryLabel(delivery)}
       </span>
-      <div><strong>{delivery.over}.{delivery.ball} · {delivery.batsman} batting</strong><p>{delivery.wicket ? `Wicket: ${delivery.dismissalType || "dismissal"}` : delivery.extraType && delivery.extraType !== "none" ? `${delivery.extraType} · ${delivery.runs} run(s)` : `${delivery.runs} run(s) scored`} · bowler {delivery.bowler}</p></div>
+      <div><strong>{delivery.over}.{delivery.ball} · {delivery.batsman} batting</strong><p>{commentaryBySeq.get(`${delivery.matchCycle}:${delivery.innings}:${delivery.seq}`) || delivery.commentary || (delivery.wicket ? `Wicket: ${delivery.dismissalType || "dismissal"}` : delivery.extraType && delivery.extraType !== "none" ? `${delivery.extraType} · ${delivery.runs} run(s)` : `${delivery.runs} run(s) scored`)}</p><small>{delivery.commentaryStatus === "pending" ? "Generating…" : delivery.commentaryStatus === "fallback" ? "Verified fallback" : delivery.commentary ? "AI-assisted" : ""}</small></div>
     </article>
   ))}</div>;
 }

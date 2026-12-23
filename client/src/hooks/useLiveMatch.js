@@ -81,17 +81,19 @@ export function useLiveMatch(matchId = "demo") {
 
     // Re-reads prediction, leaderboard and chat state over REST. Runs before each
     // (re)connect and again once the socket is open, closing the gap between the two.
-    async function recoverPhase4State() {
+    async function recoverPhase4State(afterSeq = 0) {
       const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
       const base = `${apiUrl}/matches/${encodeURIComponent(matchId)}`;
       const token = useAuthStore.getState().token;
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
       try {
-        const [statusResponse, leaderboardResponse, chatResponse, mineResponse] = await Promise.all([
+        const [statusResponse, leaderboardResponse, chatResponse, mineResponse, commentaryResponse, summariesResponse] = await Promise.all([
           fetch(`${base}/predictions/status`),
           fetch(`${base}/leaderboard?limit=100`, { headers }),
           fetch(`${base}/chat?limit=30`),
-          token ? fetch(`${base}/predictions/me`, { headers }) : Promise.resolve(null)
+          token ? fetch(`${base}/predictions/me`, { headers }) : Promise.resolve(null),
+          fetch(`${base}/commentary?limit=100&filter=all&since=${encodeURIComponent(afterSeq)}`),
+          fetch(`${base}/summaries`)
         ]);
         const store = useLiveMatchStore.getState();
         if (statusResponse.ok) useLiveMatchStore.setState({ predictionWindow: await statusResponse.json() });
@@ -105,6 +107,23 @@ export function useLiveMatch(matchId = "demo") {
           if (!useLiveMatchStore.getState().chatNextCursor) useLiveMatchStore.setState({ chatNextCursor: payload.nextCursor });
         }
         if (mineResponse?.ok) store.setMyPredictions((await mineResponse.json()).predictions || []);
+        if (commentaryResponse.ok) {
+          let payload = await commentaryResponse.json();
+          let pageCount = 0;
+          while (true) {
+            store.mergeAiCommentaries((payload.deliveries || []).filter((ball) => ball.commentary));
+            const oldest = payload.deliveries?.[payload.deliveries.length - 1]?.seq;
+            if (!afterSeq || !payload.nextCursor || (oldest !== undefined && oldest <= afterSeq) || pageCount >= 19) break;
+            const next = await fetch(`${base}/commentary?limit=100&filter=all&cursor=${encodeURIComponent(payload.nextCursor)}`);
+            if (!next.ok) break;
+            payload = await next.json();
+            pageCount += 1;
+          }
+        }
+        if (summariesResponse.ok) {
+          const payload = await summariesResponse.json();
+          for (const summary of payload.summaries || []) store.upsertInningsSummary(summary);
+        }
       } catch {
         // Live state remains available through the WebSocket events.
       }
@@ -121,7 +140,7 @@ export function useLiveMatch(matchId = "demo") {
       socket.onopen = () => {
         attemptRef.current = 0;
         setConnectionState("Live");
-        if (since > 0) recoverPhase4State();
+        if (since > 0) recoverPhase4State(since);
       };
       socket.onmessage = (event) => {
         try {
@@ -146,6 +165,14 @@ export function useLiveMatch(matchId = "demo") {
           }
           if (delivery.type === "chat_message") {
             useLiveMatchStore.getState().addChatMessage(delivery);
+            return;
+          }
+          if (delivery.type === "commentary_update") {
+            useLiveMatchStore.getState().mergeAiCommentaries([delivery]);
+            return;
+          }
+          if (delivery.type === "innings_summary") {
+            useLiveMatchStore.getState().upsertInningsSummary(delivery);
             return;
           }
           if (delivery.type !== "ball") return;

@@ -21,6 +21,12 @@ const ballSchema = new mongoose.Schema({
     wickets: { type: Number, required: true, min: 0, max: 10 },
     legalBalls: { type: Number, required: true, min: 0 }
   },
+  inningsComplete: { type: Boolean, default: false },
+  commentary: { type: String, default: null, maxlength: 500 },
+  commentaryStatus: { type: String, enum: ["pending", "ready", "fallback"], default: "pending" },
+  commentaryProvider: { type: String, enum: ["groq", "deterministic"], default: null },
+  commentaryModel: { type: String, default: null },
+  commentaryUpdatedAt: { type: Date, default: null },
   createdAt: { type: Date, default: Date.now }
 });
 

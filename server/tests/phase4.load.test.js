@@ -8,6 +8,8 @@ process.env.CLIENT_ORIGIN = "http://localhost:5173";
 process.env.MONGODB_URI = process.env.MONGODB_TEST_URI || `mongodb://127.0.0.1:27017/${testDatabase}`;
 process.env.JWT_SECRET = "integration-test-secret-that-is-long-enough";
 process.env.JWT_EXPIRES_IN = "1h";
+process.env.AI_ENABLED = "false";
+process.env.AI_CHAT_MODERATION_ENABLED = "false";
 
 const http = require("http");
 const mongoose = require("mongoose");

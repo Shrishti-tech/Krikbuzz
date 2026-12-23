@@ -4,6 +4,8 @@ const {
   createInitialState, applyDelivery, oversFromBalls, runRate, INDIA_BATTING, AUSTRALIA_BATTING
 } = require("./scoringService");
 const predictionService = require("./predictionService");
+const { aiService } = require("./aiService");
+const { fallbackCommentary } = require("./aiContentService");
 
 const FULL_BATTING_ORDERS = { India: INDIA_BATTING, Australia: AUSTRALIA_BATTING };
 const matchMutationQueues = new Map();
@@ -283,6 +285,7 @@ async function _generateDelivery(matchId, random = Math.random, settlementCallba
     const result = applyDelivery(match, random);
     const event = result.event;
     const bowlerWicket = Boolean(event.wicket && ["bowled", "caught", "lbw", "stumped"].includes(event.dismissalType));
+    const aiConfigured = aiService.isConfigured();
     const ballDoc = await Ball.create({
       matchId,
       seq,
@@ -299,7 +302,13 @@ async function _generateDelivery(matchId, random = Math.random, settlementCallba
       wicket: event.wicket,
       bowlerWicket,
       dismissalType: event.dismissalType,
-      scoreAfterBall: result.scoreAfterBall
+      scoreAfterBall: result.scoreAfterBall,
+      commentary: aiConfigured ? null : fallbackCommentary({
+        delivery: { wicket: event.wicket, runs: event.runs, batsman: event.batsman, bowler: event.bowler }
+      }),
+      commentaryStatus: aiConfigured ? "pending" : "fallback",
+      commentaryProvider: aiConfigured ? null : "deterministic",
+      inningsComplete: result.inningsComplete
     });
 
     const stateFields = { ...result.state };
@@ -330,6 +339,7 @@ async function _generateDelivery(matchId, random = Math.random, settlementCallba
       bowlerWicket: ballDoc.bowlerWicket,
       wicket: ballDoc.wicket,
       isLegal: ballDoc.isLegal,
+      inningsComplete: result.inningsComplete,
       scoreboard: buildScoreboard(result.state)
     };
 
