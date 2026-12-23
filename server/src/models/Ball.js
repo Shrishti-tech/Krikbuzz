@@ -23,6 +23,7 @@ const ballSchema = new mongoose.Schema({
     legalBalls: { type: Number, required: true, min: 0 }
   },
   inningsComplete: { type: Boolean, default: false },
+  generatedAt: { type: Number, default: null },
   commentary: { type: String, default: null, maxlength: 500 },
   commentaryStatus: { type: String, enum: ["pending", "ready", "fallback"], default: "pending" },
   commentaryProvider: { type: String, enum: ["groq", "deterministic"], default: null },

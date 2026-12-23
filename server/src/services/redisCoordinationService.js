@@ -79,14 +79,15 @@ return current
 `;
 
 class RedisLeaseManager {
-  constructor(client, { retryMs = 100, maxWaitMs = 5000 } = {}) {
+  constructor(client, { retryMs = 100, maxWaitMs = 5000, prefix = "krikbuzz" } = {}) {
     this.client = client;
+    this.prefix = prefix;
     this.retryMs = retryMs;
     this.maxWaitMs = maxWaitMs;
   }
 
   async acquire(name, { ttlMs = 10000, waitMs = this.maxWaitMs } = {}) {
-    const key = `krikbuzz:lock:${name}`;
+    const key = `${this.prefix}:lock:${name}`;
     const token = randomUUID();
     const expiresAt = Date.now() + waitMs;
     do {
@@ -176,14 +177,15 @@ class RedisLeaseManager {
 }
 
 class RedisRateLimiter {
-  constructor(client, { now = Date.now } = {}) {
+  constructor(client, { now = Date.now, prefix = "krikbuzz" } = {}) {
     this.client = client;
+    this.prefix = prefix;
     this.now = now;
   }
 
   async check(scope, identity, { limit, windowMs }) {
     const digest = createHash("sha256").update(String(identity)).digest("hex");
-    const key = `krikbuzz:rate:${scope}:${digest}`;
+    const key = `${this.prefix}:rate:${scope}:${digest}`;
     const member = `${this.now()}:${randomUUID()}`;
     let result;
     try {
@@ -207,9 +209,11 @@ class RedisAiCoordinator {
     rpm,
     dailyReserve,
     maxConcurrency,
-    now = Date.now
+    now = Date.now,
+    prefix = "krikbuzz"
   }) {
     this.client = client;
+    this.keyPrefix = prefix;
     this.rpm = Number(rpm) || 0;
     this.dailyReserve = Number(dailyReserve) || 0;
     this.maxConcurrency = Number(maxConcurrency) || 0;
@@ -218,7 +222,7 @@ class RedisAiCoordinator {
 
   getKeys(model) {
     const modelId = createHash("sha256").update(String(model)).digest("hex");
-    const prefix = `krikbuzz:ai:${modelId}`;
+    const prefix = `${this.keyPrefix}:ai:${modelId}`;
     const utcDay = new Date(this.now()).toISOString().slice(0, 10);
     return {
       requests: `${prefix}:requests`,

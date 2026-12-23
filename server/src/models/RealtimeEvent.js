@@ -9,6 +9,7 @@ const realtimeEventSchema = new mongoose.Schema({
 }, { timestamps: { createdAt: true, updatedAt: false } });
 
 realtimeEventSchema.index({ matchId: 1, eventSeq: 1 }, { unique: true });
-realtimeEventSchema.index({ matchId: 1, createdAt: 1 }, { expireAfterSeconds: 604800 });
+// MongoDB TTL indexes must be single-field; journal entries expire after seven days.
+realtimeEventSchema.index({ createdAt: 1 }, { expireAfterSeconds: 604800 });
 
 module.exports = mongoose.models.RealtimeEvent || mongoose.model("RealtimeEvent", realtimeEventSchema);

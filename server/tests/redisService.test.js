@@ -72,3 +72,19 @@ describe("RedisService", () => {
     expect(fake.clients.every((client) => !client.isOpen)).toBe(true);
   });
 });
+
+describe("RedisService initial connection", () => {
+  test("gives up after bounded retries instead of hanging when Redis is unreachable", async () => {
+    const net = require("net");
+    const closed = net.createServer();
+    await new Promise((resolve) => closed.listen(0, "127.0.0.1", resolve));
+    const port = closed.address().port;
+    await new Promise((resolve) => closed.close(resolve));
+
+    const service = new RedisService({ url: `redis://127.0.0.1:${port}` });
+    const started = Date.now();
+    await expect(service.connect()).rejects.toThrow(/Redis connection failed: ECONNREFUSED/);
+    expect(Date.now() - started).toBeLessThan(10000);
+    expect(service.status()).toMatchObject({ ready: false });
+  }, 20000);
+});

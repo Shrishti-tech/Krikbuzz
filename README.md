@@ -7,11 +7,11 @@ Krikbuzz Live is a production-oriented MERN cricket match centre. It includes JW
 - Node.js 20.19 or newer
 - npm
 - MongoDB Atlas connection string (or a local MongoDB instance)
-- Redis Cloud TLS endpoint (`rediss://`) for the multi-instance server
+- A TLS Redis endpoint (`rediss://`) with Lua scripting and Pub/Sub, for example Upstash Redis (verified with Upstash, Redis 8.4)
 
 ## Setup
 
-1. Copy `.env.example` to `server/.env` and set `MONGODB_URI`, a Redis Cloud `rediss://` `REDIS_URL`, and a unique `JWT_SECRET` of at least 32 characters.
+1. Copy `.env.example` to `server/.env` and set `MONGODB_URI`, a `rediss://` `REDIS_URL` (see [Upstash Redis setup](#upstash-redis-setup)), and a unique `JWT_SECRET` of at least 32 characters.
 2. Install dependencies from the repository root:
 
    ```sh
@@ -34,6 +34,11 @@ Vite runs at `http://localhost:5173` and the API runs at `http://localhost:5000`
 | `CLIENT_ORIGIN` | No | Allowed browser origin; defaults to `http://localhost:5173` |
 | `MONGODB_URI` | Yes | MongoDB connection string |
 | `REDIS_URL` | Yes to start the server | Redis URL using TLS (`rediss://`). The URL is never returned by status endpoints or logged. |
+| `REDIS_KEY_PREFIX` | No | Prefix for every Redis key and the Pub/Sub channel; defaults to `krikbuzz`. Instances that must coordinate share a prefix; tests use unique prefixes. |
+| `INSTANCE_ID` | No | Identifier for this API process in logs, leadership and the MongoDB fence owner; defaults to a random UUID. Give each instance a unique value. |
+| `SIMULATOR_LEASE_MS` | No | Simulator leadership lease; defaults to `10000`. A crashed leader is replaced after at most this long plus one poll interval. |
+| `SIMULATOR_LEADER_POLL_MS` | No | How often the leader renews and followers try to acquire the lease; defaults to `3000`. Must be less than half of `SIMULATOR_LEASE_MS`. |
+| `GROQ_API_BASE_URL` | No | Groq API base URL; defaults to `https://api.groq.com/openai/v1`. Plain `http://` is accepted only for `localhost` mock providers used in tests. |
 | `JWT_SECRET` | Yes | JWT signing secret; minimum 32 characters |
 | `JWT_EXPIRES_IN` | No | Token lifetime; defaults to `7d` |
 | `AI_ENABLED` | No | Enables Groq-backed tasks; defaults to `true`. Without a key, deterministic fallbacks remain active. |
@@ -68,7 +73,14 @@ npm test
 npm run build
 ```
 
-`npm test` runs unit tests, the two 50-client WebSocket load tests (`websocket.load.test.js` and `phase4.load.test.js`, which also simulates chat and predictions) and the MongoDB integration tests (`match.integration.test.js` and `phase4.integration.test.js`). The integration tests need a running MongoDB: by default they use `mongodb://127.0.0.1:27017`, create a throwaway `krikbuzz-test-*` database and drop it afterwards. Set `MONGODB_TEST_URI` to use another server; it must point at a disposable database.
+`npm test` runs 153 tests in 11 suites (156 with the live Redis suite): unit tests, the two 50-client WebSocket load tests (`websocket.load.test.js` and `phase4.load.test.js`, which also simulates chat and predictions) and the MongoDB integration tests (`match.integration.test.js` and `phase4.integration.test.js`). The integration tests need a running MongoDB: by default they use `mongodb://127.0.0.1:27017`, create a throwaway `krikbuzz-test-*` database and drop it afterwards. Set `MONGODB_TEST_URI` to use another server; it must point at a disposable database.
+
+The live Redis suite (`redis.integration.test.js`, 3 tests) is skipped unless `REDIS_INTEGRATION_TESTS=1` is set, so `npm test` never contacts Redis by default:
+
+```sh
+REDIS_INTEGRATION_TESTS=1 npx jest tests/redis.integration.test.js   # from server/
+npm run verify:distributed --workspace=server                         # two-process check, see below
+```
 
 ## Phase 2: Simulated live cricket
 
@@ -257,8 +269,85 @@ AI commentary and summaries are generated only from persisted delivery/scorecard
 
 ## Phase 6 Part 1: Redis multi-instance coordination
 
-The production server requires `REDIS_URL` to be a TLS Redis URL (`rediss://`). Startup creates separate publisher and subscriber connections and verifies PING/PONG plus SET/GET/DEL. Redis Pub/Sub distributes the MongoDB-journaled event stream, while MongoDB's event journal has a seven-day retention index for WebSocket replay after reconnect. A Redis lease elects one simulator leader; a monotonically increasing MongoDB fence prevents an old leader from committing deliveries after leadership changes. Shared locks protect match mutations, and Redis scripts coordinate chat/Ask limits and AI RPM, daily reserve and in-flight capacity. Redis errors fail protected fan requests closed; server and WebSocket clients reconnect and replay from MongoDB.
+### Upstash Redis setup
 
-`GET /api/admin/redis/status` (admin token required) reports sanitized connection readiness, command verification and local simulator leadership; it never includes the configured URL. The public `/api/health` response is unchanged. Set `REDIS_INTEGRATION_TESTS=1` when running the server test suite to opt into tests that connect to the configured Redis endpoint; without that opt-in they are skipped and never contact Redis.
+1. Create an Upstash Redis database (the verified setup used the free plan, region Mumbai, TLS enabled, eviction disabled). Keep eviction disabled: locks, leases and rate-limit windows must never be evicted silently.
+2. Copy the native Redis connection string (not the REST URL or token) from the database page: `rediss://default:<password>@<name>.upstash.io:6379`.
+3. Put it in `server/.env` as `REDIS_URL`. The server rejects non-TLS URLs and `redis-cli` commands, and verifies the Upstash certificate (Let's Encrypt) with certificate checking enabled.
 
-**Operational validation is pending:** the Redis URL currently in the ignored developer env file did not pass TLS URL validation in this implementation session. No live Redis connection, two-process verification, distributed 50-client run, Redis outage/reconnect measurement or failover recovery time is claimed. These checks require a valid `rediss://` URL and a disposable shared MongoDB test database.
+At startup each process connects separately for commands/publishing and for subscribing, verifies PING/PONG and SET/GET/DEL, and logs a sanitized readiness line, for example:
+
+```
+instance=api-a | mongodb=connected | redis=connected (TLS, prefix krikbuzz) | groq=configured (openai/gpt-oss-120b) | websocket=/ws | simulatorLeader=true
+```
+
+The first connection gives up after three retries with a sanitized reason (for example `Redis connection failed: ERR_SSL_WRONG_VERSION_NUMBER`) instead of hanging; after a successful connection, reconnection is retried indefinitely.
+
+### Running two instances
+
+Both instances use the same `server/.env` (same MongoDB, Redis and `REDIS_KEY_PREFIX`) with different ports and instance IDs:
+
+```sh
+# terminal 1 (from server/)
+PORT=5000 INSTANCE_ID=api-a npm start
+# terminal 2
+PORT=5001 INSTANCE_ID=api-b npm start
+```
+
+On Windows PowerShell: `$env:PORT=5001; $env:INSTANCE_ID="api-b"; npm start`. Add the second port's frontend origin to `CLIENT_ORIGIN` if a browser connects to it.
+
+### Architecture
+
+- **Simulator leadership.** Every instance runs a leadership loop. A Redis lease (`SET NX PX`, renewed and released by token-checked Lua scripts) elects one simulator leader. On acquiring the lease the leader increments a MongoDB fencing token (`simulatorFence`, with `simulatorOwner`). Every delivery commit is a conditional MongoDB update that requires the leader's fence, owner and the expected `currentSeq`, so a stale leader (paused process, lost lease, network partition) cannot commit a delivery even if it still believes it is leader. Followers serve REST and WebSocket traffic normally; manual admin simulation on a follower returns 409.
+- **Match mutations.** Deliveries, predictions and other match changes run under a shared Redis lock (`match-mutation:<matchId>`), so predictions and settlement are serialized against deliveries across instances.
+- **Event flow.** An instance that produces an event (delivery, scoreboard, prediction window or settlement, leaderboard, chat, AI commentary or innings summary) allocates the next `eventSeq` in MongoDB, writes the event to the `realtimeevents` journal (seven-day TTL), sends it to its own WebSocket clients, then publishes it once on `<prefix>:realtime:v1`. Other instances fan it out to their clients. One PUBLISH is sent per event regardless of the number of connected clients. Each instance sends its own events in journal order. WebSocket clients deduplicate by `eventSeq` with a contiguous watermark plus a set of early arrivals, so an event that arrives after a higher-numbered one from another instance is still delivered once.
+- **Recovery.** Clients reconnect with `since` (ball sequence) and `sinceEvent` (journal sequence) and receive missed events from MongoDB in order. When a subscriber reconnects to Redis, the instance replays the journal to its connected clients, because Pub/Sub does not redeliver messages published during the outage. A new leader first broadcasts any recent delivery that the previous leader committed but did not journal before failing, then continues the match.
+- **Failover.** If the leader stops renewing (crash, kill, Redis loss), its lease expires after `SIMULATOR_LEASE_MS`; a follower acquires it on its next poll, increments the fence and continues from the last persisted delivery. A leader whose renewal fails drops leadership immediately. If Redis is unavailable to every instance, nobody can acquire the lease, so a Redis failure stops the simulator rather than starting several.
+- **Rate limits.** Chat (5 per 10 s per user), Ask the Match (10 per minute per IP) and authentication (30 per 15 minutes per IP) use one atomic Lua sliding-window script on Redis keyed by a SHA-256 of the identity. Switching instances does not reset them. If Redis is unavailable these requests fail closed with 503.
+- **AI coordination.** AI commentary and innings summaries are started only by the simulator leader. AI provider admission (requests per minute, the Groq daily reserve and in-flight capacity) is shared through Redis. Commentary and summaries are written only while their record is still pending, so a stale or duplicate worker cannot overwrite a newer result; deterministic fallbacks stay labelled `fallback`/`deterministic`.
+
+`GET /api/admin/redis/status` (admin token required) reports sanitized connection readiness, PING/PONG, SET/GET/DEL verification, local simulator leadership and fence, and `commandsSent` counters by command for this process. It never includes the URL. `GET /api/health` remains exactly `{"status":"ok"}`.
+
+### Verification results (23 December 2026, Upstash Redis free plan, Mumbai)
+
+- Live connectivity (native Redis protocol over TLS, certificate verification on): TLS 1.3 handshake in 252–305 ms (Let's Encrypt certificate); unauthenticated PING refused with `NOAUTH`; wrong password refused with `WRONGPASS`; AUTH `+OK`; PING/PONG 39 ms round trip; SET/GET across connections; PX expiry; `SET NX PX` with exactly one winner; Lua renewal and release only by the owner; EVALSHA; Pub/Sub 20/20 messages in order (35–83 ms); four simultaneous connections.
+- Live Redis suite (`REDIS_INTEGRATION_TESTS=1`): 3/3 passed — command verification, shared limits and Pub/Sub; lease exclusivity with takeover only after expiry and no renewal or release by the stale holder; a real network outage through a local TCP proxy (TLS still verified against the Upstash host) with disconnect detection, reconnection, resubscription and journal-recovery trigger.
+- Startup with the real configuration: MongoDB, Upstash, Groq and WebSocket ready, one leader, `/api/health` `{"status":"ok"}`, 11 consecutive deliveries in 31 s at 2.90–3.26 s intervals (average 3.03 s).
+- Two real API processes (`npm run verify:distributed`, isolated MongoDB database and Redis prefix, mock Groq), final run 40/40 checks:
+  - exactly one leader; identical match state on both instances; the follower refuses manual simulation (409); the leader's manual simulation goes through the fenced path; fans cannot simulate (403);
+  - 50 WebSocket clients (25 per instance): every chat message received exactly once on both instances; a duplicate `clientMessageId` sent through the other instance is deduplicated; AI-moderated and word-list abuse rejected (422); chat history readable from either instance;
+  - predictions through either instance, duplicates through the other instance rejected (409), settlement delivered exactly once per client and scored 10/3/0 correctly against the persisted balls;
+  - shared limits: Ask 10 allowed then 429 (`Retry-After` 59); 20 concurrent chat posts split across both instances gave exactly 5 accepted and 15 rejected with 429 and `Retry-After`; authentication allowed exactly 30 attempts per IP across both instances, then 429;
+  - 2000 of 2000 expected deliveries received; 0 missing, 0 duplicate, 0 out of order, including 5 clients moved from one instance to the other and 20 clients whose instance was killed;
+  - live delivery latency (commit to client): average 148 ms, p95 224 ms, max 257 ms over 1635 live receipts in normal operation; the same maximum including the failover window; cross-instance spread for the same ball average 23 ms, p95 79 ms, max 90 ms;
+  - reconnect recovery to the other instance after 9 s offline: 88 ms average (90 ms max); clients of the killed instance reconnected in 34 ms average (43 ms max);
+  - failover: the survivor delivered the next ball 13.0 s after the leader was killed with `SIGKILL` (12.4–16.0 s across five runs; bound = lease 10 s + poll 3 s + delivery interval 3 s); fence increased; a restarted former leader stayed a follower;
+  - MongoDB: ball sequence contiguous and unique, runs and wickets consistent ball to ball, event journal sequence unique, one innings summary per innings, one mock provider commentary call per ball with no cross-instance duplication.
+- Production frontend build and a browser run of the production preview against two instances: 12/12 checks — all nine tabs, AI commentary labelled, prediction and chat through the UI visible on the other instance, moderation, both Ask answer types, admin Trigger Delivery, WebSocket reconnection after a backend restart without gaps, no horizontal overflow at 390/768/1366 px on any tab in either theme, Ask the Match text contrast at least 5.74:1 in both themes.
+
+### Upstash command consumption
+
+Measured with the `commandsSent` counters over a quiet minute (no API traffic, AI commentary enabled with an unlimited mock provider, 20 deliveries per minute). Upstash does not bill PING, AUTH, INFO and similar operational commands.
+
+| Source | Leader / minute | Follower / minute |
+| --- | --- | --- |
+| Simulator lease renewal (leader) or acquisition attempt (follower), every 3 s | 20 EVAL | 20 SET |
+| Match-mutation lock per delivery (acquire + release) | 20 SET + 20 EVAL | — |
+| Event publication (ball, AI commentary update, prediction window, occasional settlement/leaderboard) | ~62 PUBLISH | — |
+| AI admission, permit release and daily-budget update per AI commentary | 60 EVAL | — |
+| **Total** | **~182** | **20** |
+
+Rate limiting adds one EVAL per chat post, Ask question and login/signup; chat posts and predictions also take the mutation lock; event deduplication and recovery read MongoDB, not Redis. No command is issued per connected WebSocket client and the only polling loop is the lease loop (renewal was reduced from every second to every 3 s, saving about 80 commands a minute for two instances).
+
+Estimated continuous use: two instances with AI commentary for every ball ≈ 291,000 commands a day (≈ 8.7 million a month); a single instance with AI commentary disabled ≈ 100 a minute ≈ 144,000 a day (≈ 4.3 million a month). **The Upstash free plan (500,000 commands a month, 250 MB) cannot sustain continuous simulation**: it covers about 1.7 days a month with two instances, or about 3.5 days with one instance and AI commentary disabled. Continuous operation needs a paid Upstash plan or a lower delivery rate. Memory stays bounded: every coordination key has a TTL (locks and leases ≤ 20 s, rate-limit windows ≤ 15 minutes, AI request windows 60 s, the AI daily key 24 h); four keys existed at steady state. If Upstash rejects commands (for example when a quota is exhausted), lease renewal fails and the leader stops, no follower can acquire leadership, fan requests that need Redis return 503, and events that cannot be published remain in the MongoDB journal for replay.
+
+### Known limitations
+
+- Failover takes up to about 16 s (lease, poll interval and delivery interval); no deliveries are produced in that window. A graceful stop releases the lease immediately.
+- Pub/Sub does not redeliver messages published while a subscriber is disconnected; instances replay the MongoDB journal to their clients after resubscribing, and clients recover on reconnect.
+- The journal keeps events for seven days; replay of older events relies on persisted balls.
+- The current Groq plan (10 requests per minute and 100 per day per model) cannot provide AI commentary for every delivery (20 a minute); most balls use the deterministic fallback, and once the daily quota is exhausted configured AI moderation fails closed, so chat posts return 503 until quota is available. The distributed tests therefore use a mock provider.
+- The AI queue and its metrics remain per process; only admission is shared.
+- Redis and AI status are available through admin APIs; there is no admin monitoring page beyond the match-centre Trigger Delivery control.
+- Crash failover was tested with `SIGKILL`; on Windows, `SIGTERM` to a child process also terminates it without running the graceful shutdown handler.
+- The free Upstash plan does not support continuous operation (see above), and these measurements are from one machine; they do not establish capacity beyond two instances and 50 clients.

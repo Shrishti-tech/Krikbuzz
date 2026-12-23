@@ -27,7 +27,24 @@ const envSchema = z.object({
   AI_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(6),
   AI_MAX_QUEUE: z.coerce.number().int().min(1).max(1000).default(100),
   AI_REQUESTS_PER_MINUTE: z.coerce.number().int().min(0).max(10000).default(10),
-  AI_DAILY_RESERVE: z.coerce.number().int().min(0).max(100000).default(30)
+  AI_DAILY_RESERVE: z.coerce.number().int().min(0).max(100000).default(30),
+  GROQ_API_BASE_URL: z.string().trim().default("https://api.groq.com/openai/v1").refine((value) => {
+    try {
+      const parsed = new URL(value);
+      // Plain HTTP is accepted only for a local mock provider used in tests.
+      return parsed.protocol === "https:" ||
+        (parsed.protocol === "http:" && ["127.0.0.1", "localhost"].includes(parsed.hostname));
+    } catch {
+      return false;
+    }
+  }, "GROQ_API_BASE_URL must be an https:// URL (http:// is allowed only for localhost mocks)"),
+  REDIS_KEY_PREFIX: z.string().trim().regex(/^[A-Za-z0-9_-][A-Za-z0-9:_-]{0,63}$/, "REDIS_KEY_PREFIX may contain only letters, digits, ':', '_' and '-'").default("krikbuzz"),
+  INSTANCE_ID: z.string().trim().regex(/^[A-Za-z0-9_.-]{0,64}$/, "INSTANCE_ID may contain only letters, digits, '.', '_' and '-'").default(""),
+  SIMULATOR_LEASE_MS: z.coerce.number().int().min(3000).max(120000).default(10000),
+  SIMULATOR_LEADER_POLL_MS: z.coerce.number().int().min(250).max(60000).default(3000)
+}).refine((env) => env.SIMULATOR_LEADER_POLL_MS * 2 < env.SIMULATOR_LEASE_MS, {
+  message: "SIMULATOR_LEADER_POLL_MS must be less than half of SIMULATOR_LEASE_MS so the lease is renewed before it expires",
+  path: ["SIMULATOR_LEADER_POLL_MS"]
 });
 
 function getEnv() {

@@ -49,7 +49,12 @@ class MatchWebSocketServer {
         since,
         sinceEvent,
         lastSeq: since,
+        // lastEventSeq is a contiguous watermark: every event at or below it was delivered.
+        // Events above it that arrived early (journal sequences are allocated before
+        // cross-instance publication, so they can arrive out of order) are tracked
+        // individually, so a late lower-numbered event is still delivered.
         lastEventSeq: sinceEvent,
+        seenEvents: new Set(),
         replaying: true,
         liveBuffer: [],
         alive: true,
@@ -136,6 +141,7 @@ class MatchWebSocketServer {
       matchCycle: ball.matchCycle,
       isLegal: ball.isLegal,
       inningsComplete: ball.inningsComplete,
+      generatedAt: ball.generatedAt ?? null,
       scoreboard
     };
   }
@@ -159,7 +165,7 @@ class MatchWebSocketServer {
         for (const entry of events) {
           const event = entry.payload;
           if (event.type === "ball" && event.seq <= client.lastSeq) {
-            client.lastEventSeq = Math.max(client.lastEventSeq, entry.eventSeq);
+            this.markEventSeen(client, entry.eventSeq);
             cursor = entry.eventSeq;
             continue;
           }
@@ -177,7 +183,7 @@ class MatchWebSocketServer {
         const buffered = client.liveBuffer.sort((a, b) => (a.eventSeq || 0) - (b.eventSeq || 0));
         client.liveBuffer = [];
         for (const event of buffered) {
-          if (event.eventSeq && event.eventSeq <= client.lastEventSeq) continue;
+          if (event.eventSeq && this.isEventSeen(client, event.eventSeq)) continue;
           if (event.type === "ball" && event.seq <= client.lastSeq) continue;
           await this.sendSafely(client, event);
         }
@@ -188,7 +194,7 @@ class MatchWebSocketServer {
   async sendSafely(client, delivery) {
     if (client.ws.readyState !== WebSocket.OPEN) return false;
     if (delivery.type === "ball" && delivery.seq <= client.lastSeq) return false;
-    if (delivery.eventSeq && delivery.eventSeq <= client.lastEventSeq) return false;
+    if (delivery.eventSeq && this.isEventSeen(client, delivery.eventSeq)) return false;
     if (client.ws.bufferedAmount > 1024 * 1024) {
       client.ws.close(1013, "Client too slow");
       return false;
@@ -196,12 +202,29 @@ class MatchWebSocketServer {
     try {
       client.ws.send(JSON.stringify(delivery));
       if (delivery.type === "ball") client.lastSeq = Math.max(client.lastSeq, delivery.seq);
-      if (Number.isSafeInteger(delivery.eventSeq)) {
-        client.lastEventSeq = Math.max(client.lastEventSeq, delivery.eventSeq);
-      }
+      if (Number.isSafeInteger(delivery.eventSeq)) this.markEventSeen(client, delivery.eventSeq);
       return true;
     } catch {
       return false;
+    }
+  }
+
+  isEventSeen(client, eventSeq) {
+    return eventSeq <= client.lastEventSeq || client.seenEvents.has(eventSeq);
+  }
+
+  markEventSeen(client, eventSeq) {
+    if (!Number.isSafeInteger(eventSeq) || eventSeq <= client.lastEventSeq) return;
+    client.seenEvents.add(eventSeq);
+    // A journal sequence that was allocated but never published would otherwise hold the
+    // watermark back forever; bound the tracked set by skipping past such a gap.
+    if (client.seenEvents.size > 1000) {
+      client.lastEventSeq = Math.min(...client.seenEvents);
+      client.seenEvents.delete(client.lastEventSeq);
+    }
+    while (client.seenEvents.has(client.lastEventSeq + 1)) {
+      client.lastEventSeq += 1;
+      client.seenEvents.delete(client.lastEventSeq);
     }
   }
 
@@ -216,7 +239,7 @@ class MatchWebSocketServer {
   async broadcast(delivery) {
     for (const client of this.clients) {
       if (client.matchId !== delivery.matchId) continue;
-      if (delivery.eventSeq && delivery.eventSeq <= client.lastEventSeq) continue;
+      if (delivery.eventSeq && this.isEventSeen(client, delivery.eventSeq)) continue;
       if (delivery.type !== "ball") {
         // Buffer during replay so chat and prediction events are not lost.
         if (client.replaying) {

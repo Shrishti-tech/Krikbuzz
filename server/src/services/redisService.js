@@ -1,26 +1,56 @@
 const { createClient } = require("redis");
 const { randomUUID } = require("crypto");
 
+const INITIAL_CONNECT_RETRIES = 3;
+
 class RedisService {
-  constructor({ url = "", create = createClient } = {}) {
+  constructor({ url = "", create = createClient, prefix = "krikbuzz" } = {}) {
     this.url = url;
+    this.prefix = prefix;
     this.create = create;
     this.publisher = null;
     this.subscriber = null;
     this.ready = false;
     this.lastError = null;
     this.statusSince = null;
+    this.commandCounts = {};
+  }
+
+  // Counts commands sent by this process, by command and by caller tag, so the Redis
+  // command budget (for example a provider's monthly quota) can be monitored.
+  instrument(client, role) {
+    for (const name of ["set", "get", "del", "eval", "evalSha", "publish", "pTTL", "exists", "ping"]) {
+      const original = client[name];
+      if (typeof original !== "function") continue;
+      client[name] = (...args) => {
+        const key = `${role}.${name}`;
+        this.commandCounts[key] = (this.commandCounts[key] || 0) + 1;
+        return original.apply(client, args);
+      };
+    }
+    return client;
   }
 
   async connect() {
     if (!this.url) return false;
     if (this.ready) return true;
 
+    // Before the first successful connection, give up after a few attempts so a wrong URL,
+    // a TLS mismatch or bad credentials fail startup with a reason instead of retrying forever.
+    // Once connected, keep reconnecting indefinitely.
+    let connectedOnce = false;
     const options = {
       url: this.url,
       socket: {
         connectTimeout: 10000,
-        reconnectStrategy: (retries) => Math.min(250 * (2 ** Math.min(retries, 5)), 5000)
+        reconnectStrategy: (retries, cause) => {
+          if (!connectedOnce && retries >= INITIAL_CONNECT_RETRIES) {
+            const error = new Error(`Redis connection failed: ${cause?.code || cause?.message || "unknown error"}`);
+            error.code = cause?.code || "REDIS_CONNECT_FAILED";
+            return error;
+          }
+          return Math.min(250 * (2 ** Math.min(retries, 5)), 5000);
+        }
       }
     };
     const publisher = this.create(options);
@@ -30,6 +60,7 @@ class RedisService {
         this.lastError = error?.name || "Redis connection error";
       });
       client.on("ready", () => {
+        connectedOnce = true;
         this.lastError = null;
         this.ready = Boolean(this.publisher?.isReady && this.subscriber?.isReady);
         if (this.ready && !this.statusSince) this.statusSince = new Date();
@@ -41,8 +72,8 @@ class RedisService {
         this.ready = false;
       });
     }
-    this.publisher = publisher;
-    this.subscriber = subscriber;
+    this.publisher = this.instrument(publisher, "publisher");
+    this.subscriber = this.instrument(subscriber, "subscriber");
     try {
       await Promise.all([publisher.connect(), subscriber.connect()]);
       await this.verifyCommands();
@@ -71,7 +102,7 @@ class RedisService {
     if (ping !== "PONG") throw new Error("Redis PING verification failed.");
     const subscriberPing = await this.subscriber.ping();
     if (subscriberPing !== "PONG") throw new Error("Redis subscriber PING verification failed.");
-    const key = `krikbuzz:verify:${randomUUID()}`;
+    const key = `${this.prefix}:verify:${randomUUID()}`;
     const value = randomUUID();
     const written = await this.publisher.set(key, value, { NX: true, PX: 5000 });
     if (written !== "OK") throw new Error("Redis SET verification failed.");
@@ -112,7 +143,8 @@ class RedisService {
       subscriberReady: Boolean(this.subscriber?.isReady),
       separateConnections: Boolean(this.publisher && this.subscriber && this.publisher !== this.subscriber),
       connectedSince: this.statusSince,
-      lastError: this.lastError
+      lastError: this.lastError,
+      commandsSent: { ...this.commandCounts }
     };
   }
 

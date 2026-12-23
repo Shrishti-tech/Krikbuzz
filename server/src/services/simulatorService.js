@@ -1,4 +1,10 @@
+const Ball = require("../models/Ball");
 const matchService = require("./matchService");
+
+// A leader can crash after committing a delivery but before journalling and broadcasting it.
+// Such a ball has generatedAt set but no eventSeq. Only recent balls are considered, so
+// deliveries persisted before the event journal existed are never re-sent.
+const UNPUBLISHED_LOOKBACK = 20;
 const commentaryService = require("./commentaryService");
 const inningsSummaryService = require("./inningsSummaryService");
 
@@ -26,10 +32,30 @@ class MatchSimulator {
     return this.leadership?.stop();
   }
 
+  async publishUnjournaledDeliveries(matchId) {
+    const toMessage = this.webSocketServer?.webSocketServer?.toBallMessage?.bind(this.webSocketServer.webSocketServer);
+    if (!toMessage) return 0;
+    const match = await matchService.getMatch(matchId);
+    if (!match) return 0;
+    const recent = await Ball.find({
+      matchId,
+      seq: { $gt: match.currentSeq - UNPUBLISHED_LOOKBACK, $lte: match.currentSeq },
+      generatedAt: { $ne: null },
+      eventSeq: null
+    }).sort({ seq: 1 }).lean();
+    for (const ball of recent) await this.webSocketServer.broadcast(toMessage(ball));
+    return recent.length;
+  }
+
   async tick() {
     if (this.running || (this.leadership && !this.leadership.isLeader())) return;
     this.running = true;
     try {
+      if (this.leadership && this.recoveredFence !== this.leadership.fence) {
+        const republished = await this.publishUnjournaledDeliveries("demo");
+        if (republished) console.log(`Published ${republished} committed but unbroadcast deliveries after leadership change`);
+        this.recoveredFence = this.leadership.fence;
+      }
       const delivery = await this.generateDelivery("demo");
       if (delivery && this.webSocketServer) {
         await this.webSocketServer.broadcast(delivery);

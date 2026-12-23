@@ -346,7 +346,8 @@ async function _generateDelivery(matchId, random = Math.random, settlementCallba
       }),
       commentaryStatus: aiConfigured ? "pending" : "fallback",
       commentaryProvider: aiConfigured ? null : "deterministic",
-      inningsComplete: result.inningsComplete
+      inningsComplete: result.inningsComplete,
+      generatedAt: Date.now()
     });
 
     const delivery = {
@@ -367,6 +368,9 @@ async function _generateDelivery(matchId, random = Math.random, settlementCallba
       wicket: ballDoc.wicket,
       isLegal: ballDoc.isLegal,
       inningsComplete: result.inningsComplete,
+      // Server time (ms) at which the delivery was committed; lets clients and monitoring
+      // measure delivery latency.
+      generatedAt: ballDoc.generatedAt,
       scoreboard: buildScoreboard(result.state)
     };
 

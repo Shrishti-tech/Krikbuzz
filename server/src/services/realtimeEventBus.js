@@ -5,9 +5,14 @@ const RealtimeEvent = require("../models/RealtimeEvent");
 
 const CHANNEL = "krikbuzz:realtime:v1";
 
+function channelFor(prefix = "krikbuzz") {
+  return `${prefix}:realtime:v1`;
+}
+
 class RealtimeEventBus {
-  constructor({ redisService, webSocketServer, instanceId = randomUUID() }) {
+  constructor({ redisService, webSocketServer, instanceId = randomUUID(), prefix = "krikbuzz" }) {
     this.redisService = redisService;
+    this.channel = channelFor(prefix);
     this.webSocketServer = webSocketServer;
     this.instanceId = instanceId;
     this.started = false;
@@ -15,7 +20,7 @@ class RealtimeEventBus {
 
   async start() {
     if (this.started) return;
-    await this.redisService.subscribe(CHANNEL, async (raw) => {
+    await this.redisService.subscribe(this.channel, async (raw) => {
       try {
         const message = JSON.parse(raw);
         if (message.origin === this.instanceId || !message.event) return;
@@ -32,7 +37,15 @@ class RealtimeEventBus {
     });
   }
 
-  async broadcast(event) {
+  // Events from this instance are journalled and sent one at a time, so local clients and
+  // other instances receive them in journal order.
+  broadcast(event) {
+    const run = (this.tail || Promise.resolve()).catch(() => {}).then(() => this.broadcastNow(event));
+    this.tail = run;
+    return run;
+  }
+
+  async broadcastNow(event) {
     const updated = await Match.findOneAndUpdate(
       { matchId: event.matchId },
       { $inc: { eventSeq: 1 } },
@@ -55,7 +68,7 @@ class RealtimeEventBus {
 
     await this.webSocketServer.broadcast(publicEvent);
     try {
-      await this.redisService.publish(CHANNEL, JSON.stringify({ origin: this.instanceId, event: publicEvent }));
+      await this.redisService.publish(this.channel, JSON.stringify({ origin: this.instanceId, event: publicEvent }));
     } catch (error) {
       console.error("Redis publish failed; event was persisted for recovery:", error.code || error.name || "ERROR");
     }
@@ -74,4 +87,4 @@ class RealtimeEventBus {
   }
 }
 
-module.exports = { RealtimeEventBus, CHANNEL };
+module.exports = { RealtimeEventBus, CHANNEL, channelFor };

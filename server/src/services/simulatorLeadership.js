@@ -76,6 +76,7 @@ class SimulatorLeadership {
   async loseLeadership() {
     const lease = this.lease;
     const fence = this.fence;
+    if (!lease && fence === null) return;
     this.lease = null;
     this.fence = null;
     if (fence !== null) {

@@ -868,6 +868,10 @@ body[data-theme="light"] .leaderboard-empty { background: #f8fafc; }
 body[data-theme="light"] .leaderboard-page { background: #edf2f5; color: #102033; }
 body[data-theme="light"] .prediction-option,
 body[data-theme="light"] .chat-compose textarea { background: #ffffff; color: #102033; }
+/* Ask the Match surfaces use --ink, which stays dark in light mode while --white becomes dark text. */
+body[data-theme="light"] .ask-match-form textarea,
+body[data-theme="light"] .ask-match-answer,
+body[data-theme="light"] .innings-summary { background: #ffffff; color: #102033; }
 body[data-theme="light"] .leaderboard-avatar,
 body[data-theme="light"] .chat-avatar { background: #e2e8f0; color: #334155; }
 body[data-theme="light"] .submitted-prediction strong,

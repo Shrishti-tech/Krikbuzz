@@ -250,7 +250,8 @@ class AiService {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), this.env.AI_REQUEST_TIMEOUT_MS);
       try {
-        const response = await this.fetch("https://api.groq.com/openai/v1/chat/completions", {
+        const baseUrl = (this.env.GROQ_API_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
+        const response = await this.fetch(`${baseUrl}/chat/completions`, {
           method: "POST",
           headers: {
             authorization: `Bearer ${this.env.GROQ_API_KEY}`,
