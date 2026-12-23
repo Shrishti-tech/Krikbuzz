@@ -44,7 +44,9 @@ class MatchSimulator {
     }
     this.deliveryLock = true;
     try {
-      return await matchService.generateDelivery(matchId);
+      return await matchService.generateDelivery(matchId, Math.random, (event) => {
+        if (this.webSocketServer) this.webSocketServer.broadcast(event).catch(() => {});
+      });
     } finally {
       this.deliveryLock = false;
     }

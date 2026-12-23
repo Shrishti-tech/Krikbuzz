@@ -3,8 +3,24 @@ const Ball = require("../models/Ball");
 const {
   createInitialState, applyDelivery, oversFromBalls, runRate, INDIA_BATTING, AUSTRALIA_BATTING
 } = require("./scoringService");
+const predictionService = require("./predictionService");
 
 const FULL_BATTING_ORDERS = { India: INDIA_BATTING, Australia: AUSTRALIA_BATTING };
+const matchMutationQueues = new Map();
+
+async function withMatchMutation(matchId, operation) {
+  const previous = matchMutationQueues.get(matchId) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => { release = resolve; });
+  matchMutationQueues.set(matchId, previous.catch(() => {}).then(() => current));
+  await previous.catch(() => {});
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (matchMutationQueues.get(matchId) === previous) matchMutationQueues.delete(matchId);
+  }
+}
 
 // Repairs demo matches stored before the batting orders held a full XI: with only
 // eight batters the striker became empty after the seventh wicket and every later
@@ -246,7 +262,7 @@ async function allocateSequence(matchId) {
   );
 }
 
-async function generateDelivery(matchId, random = Math.random) {
+async function _generateDelivery(matchId, random = Math.random, settlementCallback = null) {
   const match = await Match.findOne({ matchId });
   if (!match) {
     const error = new Error("Match not found.");
@@ -288,7 +304,7 @@ async function generateDelivery(matchId, random = Math.random) {
     delete stateFields.updatedAt;
     delete stateFields.currentSeq;
     await Match.updateOne({ matchId }, { $set: stateFields });
-    return {
+    const delivery = {
       type: "ball",
       seq,
       matchId,
@@ -307,11 +323,59 @@ async function generateDelivery(matchId, random = Math.random) {
       isLegal: ballDoc.isLegal,
       scoreboard: buildScoreboard(result.state)
     };
+
+    setImmediate(async () => {
+      try {
+        if (event.isLegal && (match.legalBalls + 1) % 6 === 0) {
+          const settled = await predictionService.settleOver(
+            matchId,
+            match.matchCycle,
+            match.inningsIdentifier,
+            event.over
+          );
+          if (settled.length && settlementCallback) {
+            settlementCallback({
+              type: "prediction_settled",
+              matchId,
+              settlements: settled.map((prediction) => ({
+                over: prediction.over,
+                bucket: prediction.bucket,
+                actualRuns: prediction.actualRuns,
+                actualBucket: prediction.actualBucket,
+                pointsAwarded: prediction.pointsAwarded
+              }))
+            });
+            const leaderboard = await predictionService.getLeaderboard(matchId);
+            settlementCallback({ type: "leaderboard_update", matchId, leaderboard });
+          }
+        }
+        if (result.inningsComplete) {
+          await predictionService.cancelInningsPredictions(
+            matchId,
+            match.matchCycle,
+            match.inningsIdentifier
+          );
+        }
+        if (settlementCallback) {
+          const window = await predictionService.getPredictionWindow(await Match.findOne({ matchId }));
+          settlementCallback({ type: "prediction_window", matchId, ...window });
+        }
+      } catch (error) {
+        console.error("Prediction settlement failed:", error.message);
+      }
+    });
+
+    return delivery;
   } catch (error) {
     await Ball.deleteOne({ matchId, seq }).catch(() => {});
     await Match.updateOne({ matchId }, { $set: snapshot }).catch(() => {});
     throw error;
   }
+
+}
+
+async function generateDelivery(matchId, random = Math.random, settlementCallback = null) {
+  return withMatchMutation(matchId, () => _generateDelivery(matchId, random, settlementCallback));
 }
 
 function buildScoreboard(match) {
@@ -357,5 +421,6 @@ module.exports = {
   getScorecard,
   getAnalytics,
   generateDelivery,
+  withMatchMutation,
   buildScoreboard
 };

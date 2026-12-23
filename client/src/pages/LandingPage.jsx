@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Activity, ArrowDown, ArrowRight, BarChart3, ChevronRight, CircleDot, Menu, MessageCircle, X } from "lucide-react";
+import { Activity, ArrowDown, ArrowRight, BarChart3, ChevronRight, CircleDot, Menu, MessageCircle, Trophy, X } from "lucide-react";
 import Brand from "../components/Brand";
 import FeatureCard from "../components/FeatureCard";
 import ThemeToggle from "../components/ThemeToggle";
@@ -11,6 +11,8 @@ const features = [
   { icon: MessageCircle, number: "02", title: "Ball-by-ball commentary", description: "Review delivery details, outcomes and commentary from the current match." },
   { icon: Activity, number: "03", title: "Full scorecards", description: "Explore innings batting and bowling figures, extras and fall of wickets." },
   { icon: BarChart3, number: "04", title: "Match analytics", description: "See scoring progression and statistics calculated from recorded deliveries." }
+  ,{ icon: Trophy, number: "05", title: "Predictions and rankings", description: "Predict the next over, earn points and compete on the live leaderboard." }
+  ,{ icon: MessageCircle, number: "06", title: "Fan Arena chat", description: "Join moderated real-time match conversation with other fans." }
 ];
 
 export default function LandingPage() {

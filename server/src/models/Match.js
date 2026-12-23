@@ -32,6 +32,7 @@ const matchSchema = new mongoose.Schema(
     completed: { type: Boolean, default: false },
     format: { type: String, default: "T20" },
     result: { type: String, default: "" },
+    chatSeq: { type: Number, min: 0, default: 0 },
     playingXI: {
       type: Map,
       of: [String],

@@ -50,7 +50,7 @@ export default function DashboardPage() {
         <div className="sidebar-label">MATCH CENTRE</div>
         <nav className="sidebar-nav" aria-label="Dashboard navigation">
           <Link className="sidebar-link active" to="/dashboard" onClick={() => setMenuOpen(false)}><Activity size={17} /> Live Matches</Link>
-          <span className="sidebar-link disabled"><Trophy size={17} /> Leaderboard <span>UPCOMING</span></span>
+          <Link className="sidebar-link" to="/leaderboard"><Trophy size={17} /> Leaderboard</Link>
         </nav>
         <div className="sidebar-bottom">
           <button type="button" className="sidebar-link logout-link" onClick={handleLogout}><X size={17} /> Sign out</button>
@@ -105,7 +105,6 @@ export default function DashboardPage() {
           <section className="dashboard-upcoming">
             <div className="dashboard-section-title"><div><div className="eyebrow"><span className="eyebrow-line" /> FUTURE FEATURES</div><h2>Upcoming.</h2></div></div>
             <div className="upcoming-grid">
-              <article className="upcoming-card"><Trophy size={18} /><h3>Leaderboard</h3><p>Season standings and fan rankings.</p><div className="upcoming-status">UPCOMING</div></article>
               <article className="upcoming-card"><Activity size={18} /><h3>Ask the Match</h3><p>Cricket assistance powered by match data.</p><div className="upcoming-status">UPCOMING</div></article>
             </div>
           </section>

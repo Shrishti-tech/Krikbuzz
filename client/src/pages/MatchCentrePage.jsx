@@ -6,11 +6,14 @@ import { useAuthStore } from "../store/authStore";
 import { useLiveMatch } from "../hooks/useLiveMatch";
 import Brand from "../components/Brand";
 import ThemeToggle from "../components/ThemeToggle";
+import PredictionPanel from "../components/PredictionPanel";
+import FanChatPanel from "../components/FanChatPanel";
+import LeaderboardPanel from "../components/LeaderboardPanel";
 
 // Recharts is only downloaded when the Analytics tab is first opened.
 const AnalyticsView = lazy(() => import("../components/AnalyticsView"));
 
-const tabs = ["Overview", "Scorecard", "Commentary", "Analytics", "Match Info"];
+const tabs = ["Overview", "Scorecard", "Commentary", "Analytics", "Match Info", "Predictions", "Fan Arena", "Leaderboard"];
 
 function oversLabel(balls) {
   return `${Math.floor((balls || 0) / 6)}.${(balls || 0) % 6}`;
@@ -215,6 +218,9 @@ export default function MatchCentrePage() {
           </Suspense>
         )}
         {activeTab === "Match Info" && <MatchInfoView match={match} current={current} />}
+        {activeTab === "Predictions" && <PredictionPanel matchId={matchId} scoreboard={current} />}
+        {activeTab === "Fan Arena" && <FanChatPanel matchId={matchId} connectionState={connectionState} />}
+        {activeTab === "Leaderboard" && <LeaderboardPanel matchId={matchId} />}
       </main>
     </MatchShell>
   );
@@ -229,7 +235,7 @@ function MatchShell({ children, menuOpen, setMenuOpen, user, logout, navigate, c
         <nav className={menuOpen ? "mc-nav open" : "mc-nav"} aria-label="Primary navigation">
           <Link to="/dashboard" onClick={() => setMenuOpen(false)}>Live Matches</Link>
           <span className="nav-current">Match Centre</span>
-          <span>Leaderboard <small>UPCOMING</small></span>
+          <Link to="/leaderboard">Leaderboard</Link>
           <span>Ask the Match <small>UPCOMING</small></span>
         </nav>
         <div className="mc-header-actions"><ThemeToggle /><span className="mc-profile">{user?.name}</span><button type="button" onClick={() => { logout(); navigate("/login"); }}>Logout</button></div>

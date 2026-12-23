@@ -132,6 +132,10 @@ class MatchWebSocketServer {
   async broadcast(delivery) {
     for (const client of this.clients) {
       if (client.matchId !== delivery.matchId) continue;
+      if (delivery.type !== "ball") {
+        if (!client.replaying) await this.sendSafely(client, delivery);
+        continue;
+      }
       if (client.replaying) {
         client.liveBuffer.push(delivery);
       } else {

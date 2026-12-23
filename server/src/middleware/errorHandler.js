@@ -13,11 +13,16 @@ function errorHandler(error, req, res, next) {
       errors: error.issues.map((issue) => ({ field: issue.path.join("."), message: issue.message }))
     });
   }
-  if (error.code === 11000) return res.status(409).json({ message: "An account with this email already exists." });
+  if (error.code === 11000) {
+    return res.status(409).json({ message: error.message || "This record already exists." });
+  }
 
   const status = Number.isInteger(error.status) ? error.status : 500;
   if (status >= 500) console.error(error);
-  return res.status(status).json({ message: status >= 500 ? "Something went wrong. Please try again." : error.message });
+  const body = { message: status >= 500 ? "Something went wrong. Please try again." : error.message };
+  if (error.reason) body.reason = error.reason;
+  if (error.retryAfter) body.retryAfterSeconds = error.retryAfter;
+  return res.status(status).json(body);
 }
 
 module.exports = { notFound, errorHandler };

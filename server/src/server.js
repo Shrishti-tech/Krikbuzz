@@ -5,6 +5,7 @@ const http = require("http");
 const { MatchWebSocketServer } = require("./services/webSocketService");
 const { MatchSimulator } = require("./services/simulatorService");
 const { initializeDemoMatch } = require("./services/matchService");
+const predictionService = require("./services/predictionService");
 
 async function start() {
   const env = getEnv();
@@ -13,10 +14,12 @@ async function start() {
   await initializeDemoMatch();
   const server = http.createServer(app);
   const webSocketServer = new MatchWebSocketServer(server);
+  app.locals.webSocketServer = webSocketServer;
   webSocketServer.startHeartbeat();
   const simulator = new MatchSimulator(webSocketServer);
   app.locals.matchRuntime = simulator;
   await simulator.start();
+  await predictionService.recoverUnsettledPredictions();
   server.listen(env.PORT, () => console.log(`Krikbuzz API listening on port ${env.PORT}`));
 
   let shuttingDown = false;

@@ -13,6 +13,7 @@ const LoginPage = lazy(() => import("./pages/LoginPage"));
 const SignupPage = lazy(() => import("./pages/SignupPage"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
 const MatchCentrePage = lazy(() => import("./pages/MatchCentrePage"));
+const LeaderboardPage = lazy(() => import("./pages/LeaderboardPage"));
 
 function App() {
   const { token, setUser, setLoading, logout } = useAuthStore();
@@ -49,6 +50,10 @@ function App() {
           <Route
             path="/matches/:matchId"
             element={<ProtectedRoute><MatchCentrePage /></ProtectedRoute>}
+          />
+          <Route
+            path="/leaderboard"
+            element={<ProtectedRoute><LeaderboardPage /></ProtectedRoute>}
           />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

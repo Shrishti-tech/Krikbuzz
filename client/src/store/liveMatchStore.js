@@ -9,7 +9,21 @@ export const useLiveMatchStore = create(
       scoreboard: null,
       recentDeliveries: [],
       lastSeq: 0,
+      predictionWindow: null,
+      prediction: null,
+      leaderboard: [],
+      chatMessages: [],
+      chatNextCursor: null,
       setConnectionState: (connectionState) => set({ connectionState }),
+      setPredictionWindow: (predictionWindow) => set({ predictionWindow }),
+      setPrediction: (prediction) => set({ prediction }),
+      setLeaderboard: (leaderboard) => set({ leaderboard }),
+      addChatMessage: (message) => {
+        const state = get();
+        if (state.chatMessages.some((item) => item.messageId === message.messageId)) return false;
+        set({ chatMessages: [...state.chatMessages, message].slice(-200) });
+        return true;
+      },
       applyDelivery: (delivery) => {
         const state = get();
         if (!delivery || delivery.seq <= state.lastSeq) return false;
@@ -31,7 +45,11 @@ export const useLiveMatchStore = create(
         matchId: state.matchId,
         scoreboard: state.scoreboard,
         recentDeliveries: state.recentDeliveries,
-        lastSeq: state.lastSeq
+        lastSeq: state.lastSeq,
+        predictionWindow: state.predictionWindow,
+        prediction: state.prediction,
+        leaderboard: state.leaderboard,
+        chatMessages: state.chatMessages
       })
     }
   )

@@ -117,4 +117,48 @@ Set `VITE_API_URL` in the client environment for an external API origin; the Web
 - Deliveries replayed over the WebSocket carry a partial scoreboard (score, overs, run rate). The client keeps the other fields, such as target and players, from its last full scoreboard until the next live delivery.
 - When a match ends the next one starts immediately. Its result stays on the scoreboard, labelled "Previous match", until the following match ends.
 - The simulator and its delivery lock run in a single API process; running several API instances against one database is not supported.
-- Predictions, leaderboards, fan chat and AI commentary are not implemented yet.
+- AI commentary is not implemented yet.
+ - AI commentary is not implemented yet.
+
+## Phase 4 predictions, leaderboard and fan chat
+
+### Prediction rules
+
+Prediction over numbers are one-based. Over 1 is the first over. At the start of an innings, fans predict over 1. After 6 legal deliveries in over 1, fans may predict over 2. The backend derives the target from the authoritative match state; the frontend never decides whether a prediction is open.
+
+Prediction bucket values are exactly `0-5`, `6-10`, and `11+`. A completed over is settled from persisted delivery totals, including wides and no-balls. Totals of 0–5, 6–10 and 11 or more award a correct prediction 10 points, an adjacent bucket 3 points and a non-adjacent bucket 0 points.
+
+Predictions are stored permanently with a unique compound index on user, match, match cycle, innings and over. If an innings ends before the target over completes, pending predictions for that innings are cancelled. Predictions are recovered and completed or cancelled after startup where required.
+
+The main leaderboard is cumulative across match cycles for the demo match. It is calculated from settled Prediction records. Ranking ties break by correct predictions, then accuracy, then display name and then user ID.
+
+### Prediction API
+
+- `POST /api/matches/:id/predictions` — authenticated prediction submission
+- `GET /api/matches/:id/predictions/me` — authenticated prediction history
+- `GET /api/matches/:id/predictions/status` — current server-authoritative prediction window
+- `GET /api/matches/:id/leaderboard?limit=100` — public leaderboard
+
+### Fan chat API
+
+- `POST /api/matches/:id/chat` — authenticated chat submission
+- `GET /api/matches/:id/chat?limit=30&before=<messageSeq>` — cursor-paginated chat history
+
+Chat is limited to five accepted messages per authenticated user within a rolling ten-second window. The limit is instance-local, bounded and in-memory; it does not survive restarts or enforce limits across API replicas. Accepted messages are stored in MongoDB with a unique message ID and a match-specific monotonic message sequence.
+
+The current moderation pipeline deterministically rejects explicit abusive language, threats, clearly hateful phrases, character repetition and repeated spam. It is not AI moderation and may include false positives or miss nuanced harmful content.
+
+### Phase 4 WebSocket events
+
+The existing `/ws?matchId=<id>&since=<seq>` connection remains valid. Cricket ball events keep the existing `type: "ball", seq: ...` contract. Additional public events are:
+
+- `prediction_window`
+- `prediction_settled`
+- `leaderboard_update`
+- `chat_message`
+
+Chat identifiers are separate from cricket sequence numbers. Personal prediction history is recovered through authenticated REST endpoints.
+
+### Phase 4 routes and UI
+
+The protected Match Centre includes Predictions, Fan Arena and Leaderboard tabs. The dedicated `/leaderboard` route is also available. Prediction and chat state recover from REST after reconnection.
