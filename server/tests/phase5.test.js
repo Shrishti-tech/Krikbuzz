@@ -56,6 +56,76 @@ describe("Phase 5 AI request controls", () => {
     expect(service.status()).toMatchObject({ inFlight: 0, queued: 0, requests: 3, rejected: 1 });
   });
 
+  function budgetService(overrides = {}, fetch = jest.fn(() => Promise.resolve(providerResponse()))) {
+    return new AiService({
+      env: {
+        AI_ENABLED: true,
+        AI_CHAT_MODERATION_ENABLED: true,
+        GROQ_API_KEY: "test-key",
+        GROQ_MODEL: "test-model",
+        AI_REQUEST_TIMEOUT_MS: 1000,
+        AI_MAX_CONCURRENCY: 4,
+        AI_MAX_QUEUE: 20,
+        AI_REQUESTS_PER_MINUTE: 3,
+        AI_DAILY_RESERVE: 5,
+        ...overrides
+      },
+      fetch
+    });
+  }
+
+  test("skips background work once it would use the per-minute share kept for users", async () => {
+    const service = budgetService();
+    await service.completeJson("commentary", { system: "s", user: "{}" });
+    await service.completeJson("commentary", { system: "s", user: "{}" });
+    await expect(service.completeJson("commentary", { system: "s", user: "{}" })).rejects.toMatchObject({ code: "AI_BUDGET" });
+    await expect(service.completeJson("moderation", { system: "s", user: "{}" })).resolves.toEqual({ ok: true });
+    expect(service.fetch).toHaveBeenCalledTimes(3);
+    expect(service.status()).toMatchObject({ requests: 3, skipped: 1, requestsLastMinute: 3 });
+  });
+
+  test("keeps the provider's remaining daily requests for moderation and questions", async () => {
+    const response = { ...providerResponse(), headers: new Map([["x-ratelimit-remaining-requests", "5"]]) };
+    const service = budgetService({ AI_REQUESTS_PER_MINUTE: 0 }, jest.fn(() => Promise.resolve(response)));
+    await service.completeJson("ask", { system: "s", user: "{}" });
+    await expect(service.completeJson("summary", { system: "s", user: "{}" })).rejects.toMatchObject({ code: "AI_BUDGET" });
+    await expect(service.completeJson("moderation", { system: "s", user: "{}" })).resolves.toEqual({ ok: true });
+    expect(service.status().providerDailyRequestsRemaining).toBe(5);
+  });
+
+  test("backs off after a provider 429 instead of retrying into the limit", async () => {
+    const limited = { ok: false, status: 429, headers: new Map([["retry-after", "7"]]), json: async () => ({}) };
+    const service = budgetService({}, jest.fn(() => Promise.resolve(limited)));
+    await expect(service.completeJson("moderation", { system: "s", user: "{}" }))
+      .rejects.toMatchObject({ code: "AI_RATE_LIMITED", retryAfter: 7 });
+    await expect(service.completeJson("ask", { system: "s", user: "{}" }))
+      .rejects.toMatchObject({ code: "AI_RATE_LIMITED" });
+    expect(service.fetch).toHaveBeenCalledTimes(1);
+    expect(service.status()).toMatchObject({ rateLimited: 1, cooldownSeconds: 7 });
+  });
+
+  test("gives reasoning models low effort and token headroom, and rejects truncated output", async () => {
+    const truncated = { ok: true, json: async () => ({ choices: [{ finish_reason: "length", message: { content: "{" } }] }) };
+    const service = budgetService({ GROQ_MODEL: "openai/gpt-oss-120b" }, jest.fn(() => Promise.resolve(truncated)));
+    await expect(service.completeJson("ask", { system: "s", user: "{}", maxTokens: 100 })).rejects.toThrow("truncated");
+    const body = JSON.parse(service.fetch.mock.calls[0][1].body);
+    expect(body).toMatchObject({ model: "openai/gpt-oss-120b", reasoning_effort: "low", max_tokens: 356 });
+    expect(budgetService().buildBody({ system: "s", user: "{}", maxTokens: 100 })).not.toHaveProperty("reasoning_effort");
+  });
+
+  test("rejects a fan-facing request at once when the per-minute budget will not free up in time", async () => {
+    let clock = 0;
+    const service = budgetService({ AI_REQUESTS_PER_MINUTE: 2 });
+    service.now = () => clock;
+    await service.completeJson("moderation", { system: "s", user: "{}" });
+    await service.completeJson("ask", { system: "s", user: "{}" });
+    clock = 5_000;
+    await expect(service.completeJson("moderation", { system: "s", user: "{}" }))
+      .rejects.toMatchObject({ code: "AI_RATE_LIMITED", retryAfter: 55 });
+    clock = 60_001;
+    await expect(service.completeJson("moderation", { system: "s", user: "{}" })).resolves.toEqual({ ok: true });
+  });
+
   test("never exposes AI credentials in status", () => {
     const service = new AiService({
       env: {
@@ -126,5 +196,29 @@ describe("Phase 5 grounding and deterministic fallbacks", () => {
       summary: "India finished on 4/1 after 0.2 overs.",
       highlights: expect.arrayContaining(["A Batter scored 4 runs", "B Bowler took 1 wicket and conceded 4 runs"])
     });
+  });
+});
+
+describe("Phase 5 provider output normalization", () => {
+  const { normalizeReason } = require("../src/services/chatModerationService");
+
+  test("keeps a rejected message rejected when the model words its reason freely", () => {
+    expect(normalizeReason(false, "threatening_content")).toBe("threatening_content");
+    expect(normalizeReason(false, "Threatening language")).toBe("other");
+    expect(normalizeReason(false, null)).toBe("other");
+    expect(normalizeReason(true, null)).toBeNull();
+    expect(normalizeReason(true, "Targeted harassment")).toBeUndefined();
+  });
+
+  test("sends analytical questions to the grounded AI answer instead of a keyword rule", () => {
+    const facts = {
+      match: { simulated: true, battingTeam: "India" },
+      score: { runs: 20, wickets: 1, overs: "2.0", target: null, currentRunRate: "10.00", requiredRunRate: null },
+      players: { striker: "A", nonStriker: "B", bowler: "C", topScorer: null, batting: [], bowling: [] },
+      recent: { lastOver: null }
+    };
+    expect(answerFromFacts("Which bowler has been the most effective and why?", facts)).toBeNull();
+    expect(answerFromFacts("How has the innings gone so far?", facts)).toBeNull();
+    expect(answerFromFacts("Who is the current bowler?", facts)).toBe("C is the current bowler.");
   });
 });

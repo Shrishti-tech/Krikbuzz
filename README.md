@@ -37,10 +37,13 @@ Vite runs at `http://localhost:5173` and the API runs at `http://localhost:5000`
 | `AI_ENABLED` | No | Enables Groq-backed tasks; defaults to `true`. Without a key, deterministic fallbacks remain active. |
 | `AI_CHAT_MODERATION_ENABLED` | No | Enables AI review for chat when Groq is configured; defaults to `true`. Configured moderation fails closed if unavailable. |
 | `GROQ_API_KEY` | For Groq features | Server-only Groq API key; leave blank to run with deterministic fallbacks. |
-| `GROQ_MODEL` | No | Groq model ID; defaults to the supported production model `llama-3.3-70b-versatile`. |
+| `GROQ_MODEL` | No | Groq model ID; defaults to `openai/gpt-oss-120b` (`llama-3.3-70b-versatile` is no longer offered on current Groq accounts). For `openai/gpt-oss-*` models the server sends `reasoning_effort: "low"` and adds token headroom so JSON output is not truncated. |
 | `AI_REQUEST_TIMEOUT_MS` | No | Per-attempt provider timeout (1000–30000 ms); defaults to `8000`. |
 | `AI_MAX_CONCURRENCY` | No | Maximum in-flight provider requests; defaults to `6`. |
 | `AI_MAX_QUEUE` | No | Maximum queued provider requests; defaults to `100`. |
+| `AI_COMMENTARY_ENABLED` | No | Set `false` to keep AI for moderation, questions and summaries but use deterministic ball commentary; defaults to `true`. |
+| `AI_REQUESTS_PER_MINUTE` | No | Local cap matching the Groq account's requests-per-minute limit; `0` disables the cap. Defaults to `10`. |
+| `AI_DAILY_RESERVE` | No | When Groq reports this many or fewer requests left for the day, commentary and summaries stop calling the provider so moderation and questions keep working. Defaults to `30`. |
 | `SEED_ADMIN_NAME` | For admin seeding | Admin display name |
 | `SEED_ADMIN_EMAIL` | For admin seeding | Admin email |
 | `SEED_ADMIN_PASSWORD` | For admin seeding | Admin password; minimum 12 characters |
@@ -211,11 +214,13 @@ The match centre retains its eight Phase 4 tabs and adds **Ask the Match** as a 
 
 ### Configure Groq
 
-Set `GROQ_API_KEY` in the server environment to enable Groq-backed commentary, complex match questions, innings summaries, and chat moderation. The default `GROQ_MODEL` is `llama-3.3-70b-versatile`; change it if the account uses a different supported production model. No Groq SDK is required: the server uses Node's built-in `fetch` against Groq's OpenAI-compatible chat-completions API.
+Set `GROQ_API_KEY` in the server environment to enable Groq-backed commentary, complex match questions, innings summaries, and chat moderation. The default `GROQ_MODEL` is `openai/gpt-oss-120b`; change it if the account uses a different supported production model. No Groq SDK is required: the server uses Node's built-in `fetch` against Groq's OpenAI-compatible chat-completions API.
 
 Without a key, the server starts normally. Commentary and completed-innings summaries use clearly labelled deterministic, persisted fallbacks. Simple score/player questions are answered from match data; questions needing AI return 503. If AI chat moderation is enabled and a key is configured, a provider error, timeout, invalid response, or full queue rejects the post with 503 rather than allowing an unchecked message. With no configured key or with AI moderation explicitly disabled, the existing deterministic filters continue to operate.
 
-AI calls use JSON response mode, schema/fact checks, a bounded priority queue, per-attempt timeouts, one retry for transient provider failures, and server-side failure/latency/queue counters. Moderation is prioritized over questions, summaries, and commentary. Queue and metrics are process-local and are not intended to coordinate across multiple API replicas.
+AI calls use JSON response mode, schema/fact checks, a bounded priority queue, per-attempt timeouts, one retry for transient provider failures (5xx or timeout), and server-side failure/latency/queue counters. Moderation is prioritized over questions, summaries, and commentary.
+
+Requests are budgeted against the provider's limits. Commentary and summaries may use at most two thirds of `AI_REQUESTS_PER_MINUTE` and stop once Groq's reported daily remaining requests fall to `AI_DAILY_RESERVE`; when skipped they are persisted immediately with the deterministic fallback. A provider 429 is not retried: the service backs off for the `Retry-After` period and returns 503 with `Retry-After` to fans. A moderation or question request that could not start within `AI_REQUEST_TIMEOUT_MS` is rejected at once with `Retry-After` rather than waiting. Queue and metrics are process-local and are not intended to coordinate across multiple API replicas.
 
 ### API and event behavior
 
@@ -234,11 +239,16 @@ AI commentary and summaries are generated only from persisted delivery/scorecard
 - `npm test -- --testTimeout=10000`: 8 suites and 135 tests passed, including MongoDB-backed recovery/moderation checks and the existing 50-client load tests. The default 5-second Jest timeout was intermittently exceeded by an existing authentication integration test in this shared environment; that test passes when run on its own.
 - `npm run build`: production client build passed.
 - Local browser smoke: signup, dashboard-to-assistant navigation, all nine match-centre tabs, a score question, deterministic chat posting, light/dark mode, and 390/768/1366 px layouts.
-- A live Groq request was not run because no API key is configured. The tests mock provider behavior and verify deterministic fallbacks and fail-closed moderation.
+- Live Groq smoke test on 23 December 2026 with `openai/gpt-oss-120b` (the account had no access to `llama-3.3-70b-versatile`), running the simulator for four minutes:
+  - Moderation: normal and critical messages accepted (340–482 ms); a threat and a personal insult absent from the word list rejected by Groq as `threatening_content` and `abusive_language` (425–531 ms); word-list abuse rejected deterministically in 34 ms without a provider call.
+  - Ask the Match: a score question answered from match data (88 ms); innings-overview and most-effective-bowler questions answered by Groq in 683 and 391 ms, with every figure matching the scorecard; a prompt-injection request rejected with 400.
+  - Commentary: 8 Groq commentaries persisted with provider `groq` and model recorded, delivered 506–635 ms after their ball; 2 outputs with invented figures were rejected by fact validation; the other 72 balls used the persisted deterministic fallback because of the request budget.
+  - Innings summary: a Groq summary persisted with status `ready` and exactly three highlights taken from the stored facts (889 ms).
+  - Scoring was unaffected: 80 consecutive balls over WebSocket with no gaps, at 2958–3036 ms intervals.
 
 ### Phase 5 limitations
 
-- Groq model availability, quotas and latency depend on the configured account and region. No live Groq call is claimed unless separately smoke-tested with an authorized key.
+- Groq model availability, quotas and latency depend on the configured account and region. The account used for the smoke test allows 10 requests per minute and 100 requests per day per model, which cannot support AI commentary for every ball (20 balls a minute): most balls use the deterministic fallback, and once the daily quota is used up, AI moderation fails closed and chat posts return 503 until the quota resets. A higher Groq tier, or `AI_CHAT_MODERATION_ENABLED=false`, avoids this.
 - Grounding validation checks response structure, cited fact IDs and numeric values; it cannot prove every natural-language phrasing is semantically correct. The assistant therefore receives only a small, explicit match-data snapshot and does not have arbitrary database or tool access.
 - The AI queue and question/chat rate limits are in-memory and per process. Horizontal multi-instance operation requires shared queue/rate-limit coordination.
 - The simulator remains a simplified, always-live simulation; AI features do not add an external cricket data feed.

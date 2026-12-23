@@ -78,8 +78,13 @@ function retrieveFacts(matchId) {
   return matchService.withMatchMutation(matchId, () => retrieveFactsUnlocked(matchId));
 }
 
+// Questions asking for judgement or explanation go to the grounded AI answer rather than a
+// keyword rule that would answer a different question (e.g. "most effective bowler").
+const analyticalQuestion = /\b(why|explain|effective|best|worst|compare|comparison|overview|analy[sz]e|summari[sz]e|impact|turning point|momentum)\b|\bhow (has|have|did|is|are)\b.{0,40}\b(going|gone|performed|doing|played)\b/;
+
 function answerFromFacts(question, facts) {
   const normalized = question.toLowerCase();
+  if (analyticalQuestion.test(normalized)) return null;
   if (/\b(simulated|real-world|real match|live feed)\b/.test(normalized)) {
     return facts.match.simulated ? "This match is simulated, not a real-world live data feed." : "This is a live match data feed.";
   }
@@ -146,6 +151,7 @@ async function ask(matchId, question) {
     console.error("Grounded match answer failed:", error.message);
     const unavailable = new Error("The match assistant could not safely answer that question right now.");
     unavailable.status = 503;
+    if (error.retryAfter) unavailable.retryAfter = error.retryAfter;
     throw unavailable;
   }
 }

@@ -116,7 +116,12 @@ router.post("/:id/ask", asyncHandler(async (req, res) => {
     error.retryAfter = rate.retryAfterSeconds;
     throw error;
   }
-  res.json(await ask(req.params.id, parsed.data.question));
+  try {
+    res.json(await ask(req.params.id, parsed.data.question));
+  } catch (error) {
+    if (error.retryAfter) res.set("Retry-After", String(error.retryAfter));
+    throw error;
+  }
 }));
 
 router.post("/:id/simulate", authenticate, authorize("admin"), asyncHandler(async (req, res) => {

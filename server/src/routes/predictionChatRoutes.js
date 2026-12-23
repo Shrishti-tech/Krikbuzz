@@ -172,6 +172,10 @@ router.post("/:id/chat", authenticate, asyncHandler(async (req, res) => {
       if (error.status === 422) throw error;
       const unavailable = new Error("Chat moderation is temporarily unavailable. Please try again.");
       unavailable.status = 503;
+      if (error.retryAfter) {
+        res.set("Retry-After", String(error.retryAfter));
+        unavailable.retryAfter = error.retryAfter;
+      }
       throw unavailable;
     }
   }

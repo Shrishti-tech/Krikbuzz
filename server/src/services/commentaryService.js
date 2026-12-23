@@ -43,7 +43,9 @@ async function processBall(matchId, seq, webSocketServer) {
     status = "fallback";
     provider = "deterministic";
     model = null;
-    if (aiService.isConfigured()) console.error("AI commentary used deterministic fallback:", error.message);
+    if (aiService.isConfigured() && !["AI_BUDGET", "AI_RATE_LIMITED"].includes(error.code)) {
+      console.error("AI commentary used deterministic fallback:", error.message);
+    }
   }
 
   const updated = await Ball.findOneAndUpdate(
@@ -66,7 +68,7 @@ async function processBall(matchId, seq, webSocketServer) {
 }
 
 function enqueueCommentary(delivery, webSocketServer) {
-  if (!delivery || delivery.type !== "ball" || !aiService.isConfigured()) return;
+  if (!delivery || delivery.type !== "ball" || !aiService.commentaryActive()) return;
   setImmediate(() => {
     processBall(delivery.matchId, delivery.seq, webSocketServer)
       .catch((error) => console.error("Commentary processing failed:", error.message));

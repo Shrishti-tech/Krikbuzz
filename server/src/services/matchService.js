@@ -285,7 +285,7 @@ async function _generateDelivery(matchId, random = Math.random, settlementCallba
     const result = applyDelivery(match, random);
     const event = result.event;
     const bowlerWicket = Boolean(event.wicket && ["bowled", "caught", "lbw", "stumped"].includes(event.dismissalType));
-    const aiConfigured = aiService.isConfigured();
+    const aiConfigured = aiService.commentaryActive();
     const ballDoc = await Ball.create({
       matchId,
       seq,

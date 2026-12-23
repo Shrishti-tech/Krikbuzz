@@ -92,7 +92,9 @@ async function createForCompletedInnings({ matchId, matchCycle, innings, sourceS
     status = "fallback";
     provider = "deterministic";
     model = null;
-    if (aiService.isConfigured()) console.error("AI innings summary used deterministic fallback:", error.message);
+    if (aiService.isConfigured() && !["AI_BUDGET", "AI_RATE_LIMITED"].includes(error.code)) {
+      console.error("AI innings summary used deterministic fallback:", error.message);
+    }
   }
 
   try {
