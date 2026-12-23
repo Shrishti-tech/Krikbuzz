@@ -6,6 +6,7 @@ import { useThemeStore } from "./store/themeStore";
 import ThemeToggle from "./components/ThemeToggle";
 import { ToastProvider } from "./components/Toast";
 import ProtectedRoute from "./components/ProtectedRoute";
+import PwaRuntime from "./components/PwaRuntime";
 
 // Route-level code splitting: each page is downloaded when first visited.
 const LandingPage = lazy(() => import("./pages/LandingPage"));
@@ -14,6 +15,7 @@ const SignupPage = lazy(() => import("./pages/SignupPage"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
 const MatchCentrePage = lazy(() => import("./pages/MatchCentrePage"));
 const LeaderboardPage = lazy(() => import("./pages/LeaderboardPage"));
+const AdminPage = lazy(() => import("./pages/AdminPage"));
 
 function App() {
   const { token, setUser, setLoading, logout } = useAuthStore();
@@ -55,9 +57,14 @@ function App() {
             path="/leaderboard"
             element={<ProtectedRoute><LeaderboardPage /></ProtectedRoute>}
           />
+          <Route
+            path="/admin"
+            element={<ProtectedRoute><AdminPage /></ProtectedRoute>}
+          />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
+      <PwaRuntime />
     </ToastProvider>
   );
 }

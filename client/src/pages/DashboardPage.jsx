@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Activity, ArrowRight, Menu, RefreshCw, Trophy, X } from "lucide-react";
 import Brand from "../components/Brand";
 import ThemeToggle from "../components/ThemeToggle";
+import InstallAppButton from "../components/InstallAppButton";
 import { useAuthStore } from "../store/authStore";
 import { useLiveMatch } from "../hooks/useLiveMatch";
 import { api } from "../services/api";
@@ -51,6 +52,7 @@ export default function DashboardPage() {
         <nav className="sidebar-nav" aria-label="Dashboard navigation">
           <Link className="sidebar-link active" to="/dashboard" onClick={() => setMenuOpen(false)}><Activity size={17} /> Live Matches</Link>
           <Link className="sidebar-link" to="/leaderboard"><Trophy size={17} /> Leaderboard</Link>
+          {user?.role === "admin" && <Link className="sidebar-link" to="/admin"><Activity size={17} /> Operations</Link>}
         </nav>
         <div className="sidebar-bottom">
           <button type="button" className="sidebar-link logout-link" onClick={handleLogout}><X size={17} /> Sign out</button>
@@ -61,7 +63,7 @@ export default function DashboardPage() {
         <header className="dashboard-topbar">
           <button type="button" className="dashboard-menu-toggle" onClick={() => setMenuOpen((open) => !open)} aria-label={menuOpen ? "Close menu" : "Open menu"}>{menuOpen ? <X /> : <Menu />}</button>
           <div className="breadcrumb">LIVE MATCHES</div>
-          <div className="topbar-profile"><ThemeToggle /><span className="profile-name">{user?.name}</span><span className="avatar">{initials}</span></div>
+          <div className="topbar-profile"><InstallAppButton /><ThemeToggle /><span className="profile-name">{user?.name}</span><span className="avatar">{initials}</span></div>
         </header>
 
         <main className="dashboard-content">

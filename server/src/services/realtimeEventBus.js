@@ -10,27 +10,30 @@ function channelFor(prefix = "krikbuzz") {
 }
 
 class RealtimeEventBus {
-  constructor({ redisService, webSocketServer, instanceId = randomUUID(), prefix = "krikbuzz" }) {
+  constructor({ redisService, webSocketServer, pushService = null, instanceId = randomUUID(), prefix = "krikbuzz" }) {
     this.redisService = redisService;
     this.channel = channelFor(prefix);
     this.webSocketServer = webSocketServer;
+    this.pushService = pushService;
     this.instanceId = instanceId;
     this.started = false;
   }
 
   async start() {
     if (this.started) return;
-    await this.redisService.subscribe(this.channel, async (raw) => {
-      try {
-        const message = JSON.parse(raw);
-        if (message.origin === this.instanceId || !message.event) return;
-        await this.webSocketServer.broadcast(message.event);
-      } catch (error) {
-        console.error("Redis realtime message could not be processed:", error.code || error.name || "ERROR");
-      }
-    });
+    if (this.redisService) {
+      await this.redisService.subscribe(this.channel, async (raw) => {
+        try {
+          const message = JSON.parse(raw);
+          if (message.origin === this.instanceId || !message.event) return;
+          await this.webSocketServer.broadcast(message.event);
+        } catch (error) {
+          console.error("Redis realtime message could not be processed:", error.code || error.name || "ERROR");
+        }
+      });
+    }
     this.started = true;
-    this.redisService.subscriber.on("ready", () => {
+    this.redisService?.subscriber?.on("ready", () => {
       if (this.started) this.recoverConnectedClients().catch((error) => {
         console.error("Redis realtime recovery failed:", error.code || error.name || "ERROR");
       });
@@ -66,11 +69,18 @@ class RealtimeEventBus {
       await Ball.updateOne({ matchId: event.matchId, seq: ballSeq }, { $set: { eventSeq } });
     }
 
+    if (publicEvent.type === "ball" && publicEvent.wicket && this.pushService) {
+      this.pushService.enqueueWicket(publicEvent).catch((error) => {
+        console.error("Wicket notification could not be queued:", error.code || error.name || "ERROR");
+      });
+    }
     await this.webSocketServer.broadcast(publicEvent);
-    try {
-      await this.redisService.publish(this.channel, JSON.stringify({ origin: this.instanceId, event: publicEvent }));
-    } catch (error) {
-      console.error("Redis publish failed; event was persisted for recovery:", error.code || error.name || "ERROR");
+    if (this.redisService) {
+      try {
+        await this.redisService.publish(this.channel, JSON.stringify({ origin: this.instanceId, event: publicEvent }));
+      } catch (error) {
+        console.error("Redis publish failed; event was persisted for recovery:", error.code || error.name || "ERROR");
+      }
     }
     return publicEvent;
   }

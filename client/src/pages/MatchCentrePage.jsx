@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Activity, ArrowLeft, Menu, Radio, RefreshCw, Shield, X } from "lucide-react";
 import { api } from "../services/api";
@@ -10,7 +10,10 @@ import PredictionPanel from "../components/PredictionPanel";
 import FanChatPanel from "../components/FanChatPanel";
 import LeaderboardPanel from "../components/LeaderboardPanel";
 import AskMatchPanel from "../components/AskMatchPanel";
+import InstallAppButton from "../components/InstallAppButton";
+import WicketNotifications from "../components/WicketNotifications";
 import { useLiveMatchStore } from "../store/liveMatchStore";
+import { loadOfflineScorecard, saveOfflineScorecard } from "../services/offlineScorecard";
 
 // Recharts is only downloaded when the Analytics tab is first opened.
 const AnalyticsView = lazy(() => import("../components/AnalyticsView"));
@@ -52,9 +55,32 @@ export default function MatchCentrePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [triggering, setTriggering] = useState(false);
+  const [offlineMode, setOfflineMode] = useState(() => !navigator.onLine);
+  const [offlineReason, setOfflineReason] = useState(() => navigator.onLine ? "unavailable" : "offline");
+  const [offlineSnapshot, setOfflineSnapshot] = useState(null);
+  const [recoverySnapshotReady, setRecoverySnapshotReady] = useState(false);
+  const [cacheError, setCacheError] = useState("");
+  const matchRef = useRef({ matchId, match });
 
-  async function loadMatch() {
-    setLoading(true);
+  useEffect(() => { matchRef.current = { matchId, match }; }, [matchId, match]);
+
+  const restoreOfflineSnapshot = useCallback(async () => {
+    try {
+      const cached = await loadOfflineScorecard(matchId);
+      if (!cached) return false;
+      setOfflineSnapshot(cached);
+      setMatch(cached.match);
+      setScorecard(cached.scorecard);
+      setError("");
+      setLoading(false);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [matchId]);
+
+  const loadMatch = useCallback(async () => {
+    if (matchRef.current.matchId !== matchId || !matchRef.current.match) setLoading(true);
     setError("");
     try {
       const [matchResponse, scorecardResponse, analyticsResponse, commentaryResponse] = await Promise.all([
@@ -63,22 +89,82 @@ export default function MatchCentrePage() {
         api.get(`/matches/${encodeURIComponent(matchId)}/analytics`),
         api.get(`/matches/${encodeURIComponent(matchId)}/commentary?limit=20&filter=all`)
       ]);
-      setMatch(matchResponse.data.match);
+      const latestMatch = matchResponse.data.match;
+      const latestScoreboard = matchResponse.data.scoreboard;
+      setMatch(latestMatch);
       setScorecard(scorecardResponse.data);
       setAnalytics(analyticsResponse.data);
       setCommentary(commentaryResponse.data.deliveries || []);
       useLiveMatchStore.getState().mergeAiCommentaries((commentaryResponse.data.deliveries || []).filter((delivery) => delivery.commentary));
       setNextCursor(commentaryResponse.data.nextCursor);
+      const updatedAt = Date.now();
+      setOfflineSnapshot({
+        matchId,
+        matchCycle: scorecardResponse.data.matchCycle ?? latestMatch.matchCycle,
+        currentSeq: latestScoreboard.currentSeq ?? latestMatch.currentSeq ?? 0,
+        match: latestMatch,
+        scoreboard: latestScoreboard,
+        scorecard: scorecardResponse.data,
+        updatedAt
+      });
+      try {
+        await saveOfflineScorecard(latestMatch, latestScoreboard, scorecardResponse.data);
+        setCacheError("");
+      } catch {
+        setCacheError("This device could not save an offline scorecard.");
+      }
+      if (navigator.onLine) setRecoverySnapshotReady(true);
+      setError("");
     } catch (requestError) {
-      setError(requestError.response?.status === 404 ? "This match could not be found." : "The match centre could not load.");
+      const networkFailure = !navigator.onLine || !requestError.response || requestError.response.status >= 500;
+      if (networkFailure) {
+        setOfflineMode(true);
+        setOfflineReason(navigator.onLine ? "unavailable" : "offline");
+        setRecoverySnapshotReady(false);
+        const restored = await restoreOfflineSnapshot();
+        if (!restored) {
+          setError(navigator.onLine
+            ? "The live match service is unavailable and no saved scorecard is available."
+            : "You're offline and no saved scorecard is available. Reconnect to load this match.");
+        }
+      } else {
+        setError(requestError.response?.status === 404 ? "This match could not be found." : "The match centre could not load.");
+      }
     } finally {
       setLoading(false);
     }
-  }
+  }, [matchId, restoreOfflineSnapshot]);
 
   useEffect(() => {
     loadMatch();
-  }, [matchId]);
+  }, [loadMatch]);
+
+  useEffect(() => {
+    const onOffline = () => {
+      setOfflineMode(true);
+      setOfflineReason("offline");
+      setRecoverySnapshotReady(false);
+    };
+    const onOnline = () => {
+      setRecoverySnapshotReady(false);
+      loadMatch();
+    };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [loadMatch]);
+
+  useEffect(() => {
+    if (connectionState === "Live" && navigator.onLine && recoverySnapshotReady) {
+      setOfflineMode(false);
+      setOfflineReason("");
+      setRecoverySnapshotReady(false);
+      setOfflineSnapshot(null);
+    }
+  }, [connectionState, recoverySnapshotReady]);
 
   useEffect(() => {
     if (searchParams.get("tab") === "ask") setActiveTab("Ask the Match");
@@ -94,12 +180,31 @@ export default function MatchCentrePage() {
         ]);
         setScorecard(scorecardResponse.data);
         setAnalytics(analyticsResponse.data);
+        if (match) {
+          const currentScoreboard = useLiveMatchStore.getState().scoreboard || matchServiceScore(match);
+          const updatedAt = Date.now();
+          setOfflineSnapshot({
+            matchId,
+            matchCycle: scorecardResponse.data.matchCycle ?? match.matchCycle,
+            currentSeq: currentScoreboard.currentSeq ?? match.currentSeq ?? 0,
+            match,
+            scoreboard: currentScoreboard,
+            scorecard: scorecardResponse.data,
+            updatedAt
+          });
+          try {
+            await saveOfflineScorecard(match, currentScoreboard, scorecardResponse.data);
+            setCacheError("");
+          } catch {
+            setCacheError("This device could not save an offline scorecard.");
+          }
+        }
       } catch {
         // Preserve the last successful snapshot while the backend is unavailable.
       }
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [lastSeq, matchId]);
+  }, [lastSeq, match, matchId]);
 
   async function loadCommentary(cursor = 0) {
     try {
@@ -130,7 +235,9 @@ export default function MatchCentrePage() {
     }
   }
 
-  const current = scoreboard || matchServiceScore(match);
+  const current = offlineMode && offlineSnapshot
+    ? offlineSnapshot.scoreboard
+    : scoreboard || matchServiceScore(match);
   const selectedAnalytics = analytics?.innings?.find((inning) => inning.inningsIdentifier === (current?.inningsIdentifier || 1))
     || analytics?.innings?.[0];
 
@@ -138,12 +245,20 @@ export default function MatchCentrePage() {
     return <MatchShell menuOpen={menuOpen} setMenuOpen={setMenuOpen} user={user} logout={logout} navigate={navigate} connectionState={connectionState}><div className="mc-loading"><span className="spinner" /> Loading match centre…</div></MatchShell>;
   }
   if (error && !match) {
-    return <MatchShell menuOpen={menuOpen} setMenuOpen={setMenuOpen} user={user} logout={logout} navigate={navigate} connectionState={connectionState}><div className="mc-error"><h1>Match unavailable</h1><p>{error}</p><button className="button button-green" type="button" onClick={loadMatch}><RefreshCw size={16} /> Retry</button></div></MatchShell>;
+    return <MatchShell menuOpen={menuOpen} setMenuOpen={setMenuOpen} user={user} logout={logout} navigate={navigate} connectionState={connectionState}><div className="mc-error"><h1>{offlineMode ? "No saved scorecard" : "Match unavailable"}</h1><p>{error}</p><button className="button button-green" type="button" onClick={loadMatch}><RefreshCw size={16} /> Retry</button></div></MatchShell>;
   }
 
   return (
     <MatchShell menuOpen={menuOpen} setMenuOpen={setMenuOpen} user={user} logout={logout} navigate={navigate} connectionState={connectionState}>
       <main className="match-centre">
+        {offlineMode && (
+          <aside className="offline-banner" role="status" aria-live="polite">
+            <strong>{offlineReason === "offline" ? "You're offline." : "Live connection unavailable."}</strong> Showing the last saved scorecard.
+            {offlineSnapshot?.updatedAt && <span>Last updated {new Date(offlineSnapshot.updatedAt).toLocaleString()}.</span>}
+            <p>Predictions, chat and Ask the Match need a connection and are disabled.</p>
+          </aside>
+        )}
+        {cacheError && !offlineMode && <p className="offline-cache-warning" role="status">{cacheError}</p>}
         <div className="mc-heading">
           <Link to="/dashboard" className="mc-back"><ArrowLeft size={15} /> Live matches</Link>
           <div className="mc-status-row">
@@ -155,7 +270,7 @@ export default function MatchCentrePage() {
         <section className="scoreboard-panel" aria-label="Live scoreboard">
           <div className="scoreboard-panel-top">
             <span>{match?.format || "T20"} · {match?.teams?.[0]?.name} vs {match?.teams?.[1]?.name}</span>
-            <span className={current?.status === "live" ? "live-badge" : "completed-badge"}>{current?.status === "live" ? "LIVE" : "COMPLETED"}</span>
+            <span className={offlineMode ? "completed-badge" : current?.status === "live" ? "live-badge" : "completed-badge"}>{offlineMode ? "LAST KNOWN" : current?.status === "live" ? "LIVE" : "COMPLETED"}</span>
           </div>
           <div className="scoreboard-main">
             <div className="score-team">
@@ -176,7 +291,7 @@ export default function MatchCentrePage() {
             <span>STRIKER <strong>{current?.striker || "—"}</strong></span>
             <span>NON-STRIKER <strong>{current?.nonStriker || "—"}</strong></span>
             <span>BOWLER <strong>{current?.bowler || "—"}</strong></span>
-            <span>SEQ <strong>{lastSeq}</strong></span>
+            <span>SEQ <strong>{offlineMode && offlineSnapshot ? offlineSnapshot.currentSeq : lastSeq}</strong></span>
           </div>
           {connectionState !== "Live" && <div className="stale-note">Displayed score may be stale until synchronization resumes.</div>}
         </section>
@@ -184,7 +299,7 @@ export default function MatchCentrePage() {
         {user?.role === "admin" && (
           <section className="admin-controls">
             <div><Shield size={16} /><span><strong>Admin match controls</strong><small>Status: {current?.status || "live"} · Sequence: {lastSeq}</small></span></div>
-            <button className="button button-outline button-small" type="button" onClick={triggerDelivery} disabled={triggering}>
+            <button className="button button-outline button-small" type="button" onClick={triggerDelivery} disabled={triggering || offlineMode}>
               {triggering ? "Triggering…" : "Trigger Delivery"}
             </button>
           </section>
@@ -209,7 +324,7 @@ export default function MatchCentrePage() {
           </div>
         )}
 
-        {activeTab === "Scorecard" && <ScorecardView data={scorecard} />}
+        {activeTab === "Scorecard" && <ScorecardView data={offlineMode && offlineSnapshot ? offlineSnapshot.scorecard : scorecard} />}
         {activeTab === "Commentary" && (
           <section className="mc-card commentary-card">
             <div className="commentary-toolbar">
@@ -226,11 +341,11 @@ export default function MatchCentrePage() {
             <AnalyticsView data={selectedAnalytics} />
           </Suspense>
         )}
-        {activeTab === "Match Info" && <MatchInfoView match={match} current={current} />}
-        {activeTab === "Predictions" && <PredictionPanel matchId={matchId} scoreboard={current} />}
-        {activeTab === "Fan Arena" && <FanChatPanel matchId={matchId} connectionState={connectionState} />}
+        {activeTab === "Match Info" && <><WicketNotifications matchId={matchId} /><MatchInfoView match={match} current={current} /></>}
+        {activeTab === "Predictions" && <PredictionPanel matchId={matchId} scoreboard={current} disabled={offlineMode} />}
+        {activeTab === "Fan Arena" && <FanChatPanel matchId={matchId} connectionState={connectionState} disabled={offlineMode} />}
         {activeTab === "Leaderboard" && <LeaderboardPanel matchId={matchId} />}
-        {activeTab === "Ask the Match" && <AskMatchPanel matchId={matchId} />}
+        {activeTab === "Ask the Match" && <AskMatchPanel matchId={matchId} disabled={offlineMode} />}
       </main>
     </MatchShell>
   );
@@ -248,7 +363,7 @@ function MatchShell({ children, menuOpen, setMenuOpen, user, logout, navigate, c
           <Link to="/leaderboard">Leaderboard</Link>
           <span>Ask the Match</span>
         </nav>
-        <div className="mc-header-actions"><ThemeToggle /><span className="mc-profile">{user?.name}</span><button type="button" onClick={() => { logout(); navigate("/login"); }}>Logout</button></div>
+        <div className="mc-header-actions"><InstallAppButton /><ThemeToggle /><span className="mc-profile">{user?.name}</span><button type="button" onClick={() => { logout(); navigate("/login"); }}>Logout</button></div>
       </header>
       {children}
       {menuOpen && <button className="mc-scrim" type="button" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}

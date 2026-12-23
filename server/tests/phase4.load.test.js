@@ -8,8 +8,9 @@ process.env.CLIENT_ORIGIN = "http://localhost:5173";
 process.env.MONGODB_URI = process.env.MONGODB_TEST_URI || `mongodb://127.0.0.1:27017/${testDatabase}`;
 process.env.JWT_SECRET = "integration-test-secret-that-is-long-enough";
 process.env.JWT_EXPIRES_IN = "1h";
-process.env.AI_ENABLED = "false";
-process.env.AI_CHAT_MODERATION_ENABLED = "false";
+process.env.AI_ENABLED = "true";
+process.env.AI_CHAT_MODERATION_ENABLED = "true";
+process.env.AI_COMMENTARY_ENABLED = "false";
 
 const http = require("http");
 const mongoose = require("mongoose");
@@ -24,12 +25,18 @@ const { MatchSimulator } = require("../src/services/simulatorService");
 const { MatchWebSocketServer } = require("../src/services/webSocketService");
 const { createInitialState } = require("../src/services/scoringService");
 const { signToken } = require("../src/utils/jwt");
+const { aiService } = require("../src/services/aiService");
 
 const CLIENTS = 50;
 const FANS = 10;
 const RUN_MS = 12_000;
 const INTERVAL_MS = 250;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+jest.spyOn(aiService, "isConfigured").mockReturnValue(true);
+const aiModerationMock = jest.spyOn(aiService, "completeJson").mockImplementation(async (task) => {
+  if (task !== "moderation") throw new Error(`Unexpected AI load-test task: ${task}`);
+  return { allowed: true, reason: null };
+});
 
 function percentile(values, p) {
   const sorted = [...values].sort((a, b) => a - b);
@@ -44,6 +51,7 @@ beforeAll(async () => {
 afterAll(async () => {
   if (mongoose.connection.readyState === 1) await mongoose.connection.dropDatabase();
   await mongoose.disconnect();
+  jest.restoreAllMocks();
 });
 
 test("50 clients receive every delivery within one second while chat and predictions run", async () => {
@@ -222,5 +230,6 @@ test("50 clients receive every delivery within one second while chat and predict
   expect(predictionResults[201]).toBeGreaterThan(0);
   expect(settledPredictions).toBeGreaterThan(0);
   expect(metrics.settlementEventsPerClientMin).toBeGreaterThan(0);
+  expect(aiModerationMock).toHaveBeenCalled();
   expect(errors).toEqual([]);
 }, 60_000);

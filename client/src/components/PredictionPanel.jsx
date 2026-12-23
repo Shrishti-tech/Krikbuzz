@@ -14,7 +14,7 @@ const buckets = [
 // fans see the innings within the current match (1 or 2).
 const inningsInMatch = (identifier) => (identifier ? ((identifier - 1) % 2) + 1 : null);
 
-export default function PredictionPanel({ matchId, scoreboard }) {
+export default function PredictionPanel({ matchId, scoreboard, disabled = false }) {
   const [selected, setSelected] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -68,7 +68,9 @@ export default function PredictionPanel({ matchId, scoreboard }) {
     }
   }
 
-  const statusLabel = prediction?.status === "settled"
+  const statusLabel = disabled
+    ? "Unavailable while offline"
+    : prediction?.status === "settled"
     ? prediction.pointsAwarded === 10
       ? "Correct prediction: +10 points"
       : prediction.pointsAwarded === 3
@@ -103,7 +105,7 @@ export default function PredictionPanel({ matchId, scoreboard }) {
         </div>
       ) : (
         <form onSubmit={submit}>
-          <fieldset disabled={!windowInfo?.open || submitting} className="prediction-options">
+          <fieldset disabled={disabled || !windowInfo?.open || submitting} className="prediction-options">
             <legend>Runs in the next over</legend>
             {buckets.map((bucket) => (
               <label key={bucket.value} className={`prediction-option ${selected === bucket.value ? "selected" : ""}`}>
@@ -112,7 +114,7 @@ export default function PredictionPanel({ matchId, scoreboard }) {
               </label>
             ))}
           </fieldset>
-          <button className="button button-green prediction-submit" type="submit" disabled={!selected || !windowInfo?.open || submitting}>
+          <button className="button button-green prediction-submit" type="submit" disabled={disabled || !selected || !windowInfo?.open || submitting}>
             {submitting ? "Submitting…" : "Submit Prediction"}
           </button>
         </form>

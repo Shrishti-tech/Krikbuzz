@@ -34,6 +34,7 @@ Vite runs at `http://localhost:5173` and the API runs at `http://localhost:5000`
 | `CLIENT_ORIGIN` | No | Allowed browser origin; defaults to `http://localhost:5173` |
 | `MONGODB_URI` | Yes | MongoDB connection string |
 | `REDIS_URL` | Yes to start the server | Redis URL using TLS (`rediss://`). The URL is never returned by status endpoints or logged. |
+| `RUNTIME_MODE` | No | `distributed` (default) requires Redis; `single-instance` explicitly disables Redis coordination and uses process-local rate limits, locks and AI admission. It must not be used for multiple API instances. |
 | `REDIS_KEY_PREFIX` | No | Prefix for every Redis key and the Pub/Sub channel; defaults to `krikbuzz`. Instances that must coordinate share a prefix; tests use unique prefixes. |
 | `INSTANCE_ID` | No | Identifier for this API process in logs, leadership and the MongoDB fence owner; defaults to a random UUID. Give each instance a unique value. |
 | `SIMULATOR_LEASE_MS` | No | Simulator leadership lease; defaults to `10000`. A crashed leader is replaced after at most this long plus one poll interval. |
@@ -51,6 +52,9 @@ Vite runs at `http://localhost:5173` and the API runs at `http://localhost:5000`
 | `AI_COMMENTARY_ENABLED` | No | Set `false` to keep AI for moderation, questions and summaries but use deterministic ball commentary; defaults to `true`. |
 | `AI_REQUESTS_PER_MINUTE` | No | Shared production cap matching the configured Groq account's requests-per-minute limit; `0` disables the cap. Defaults to `10`. |
 | `AI_DAILY_RESERVE` | No | When Groq reports this many or fewer requests left for the day, commentary and summaries stop calling the provider so moderation and questions keep working. Defaults to `30`. |
+| `VAPID_PUBLIC_KEY` | For push notifications | Public Web Push application-server key. Generate a local pair with `npm run generate:vapid --workspace=server`; never commit the private key. |
+| `VAPID_PRIVATE_KEY` | For push notifications | Private Web Push key. The generator writes it only to the ignored `server/.env` file and does not print it. |
+| `VAPID_SUBJECT` | For push notifications | Contact URI (`mailto:` or `https://`) used by Web Push providers. Replace the generator's placeholder with an operator-controlled contact before production. |
 | `SEED_ADMIN_NAME` | For admin seeding | Admin display name |
 | `SEED_ADMIN_EMAIL` | For admin seeding | Admin email |
 | `SEED_ADMIN_PASSWORD` | For admin seeding | Admin password; minimum 12 characters |
@@ -63,6 +67,9 @@ Never commit `.env` files. Public signup creates fan accounts only. To create an
 - `POST /api/auth/signup` accepts `{ "email", "password", "name" }`
 - `POST /api/auth/login` accepts `{ "email", "password" }`
 - `GET /api/auth/me` requires `Authorization: Bearer <token>`
+- `GET /api/admin/operations` requires an admin token and reports process-local runtime metrics.
+- `POST /api/admin/redis/verify` requires an admin token and explicitly runs Redis PING and SET/GET/DEL verification. Routine status reads use cached verification results.
+- `GET /api/push/config`, `GET /api/push/matches/:id/subscription`, `PUT /api/push/matches/:id/subscription`, and `DELETE /api/push/matches/:id/subscription` require a fan token. Browser permission is requested only after the user presses Enable.
 
 Signup and login return `{ "token", "user" }`. Public profiles exclude password hashes.
 
@@ -73,7 +80,7 @@ npm test
 npm run build
 ```
 
-`npm test` runs 153 tests in 11 suites (156 with the live Redis suite): unit tests, the two 50-client WebSocket load tests (`websocket.load.test.js` and `phase4.load.test.js`, which also simulates chat and predictions) and the MongoDB integration tests (`match.integration.test.js` and `phase4.integration.test.js`). The integration tests need a running MongoDB: by default they use `mongodb://127.0.0.1:27017`, create a throwaway `krikbuzz-test-*` database and drop it afterwards. Set `MONGODB_TEST_URI` to use another server; it must point at a disposable database.
+`npm test` runs the server Jest suite, including the two 50-client WebSocket load tests (`websocket.load.test.js` and `phase4.load.test.js`, which also simulates chat and predictions) and MongoDB integration tests. The integration tests need a running MongoDB: by default they use `mongodb://127.0.0.1:27017`, create a throwaway `krikbuzz-test-*` database and drop it afterwards. Set `MONGODB_TEST_URI` to use another server; it must point at a disposable database. `npm test --prefix client` runs the IndexedDB offline-scorecard tests.
 
 The live Redis suite (`redis.integration.test.js`, 3 tests) is skipped unless `REDIS_INTEGRATION_TESTS=1` is set, so `npm test` never contacts Redis by default:
 
@@ -306,7 +313,9 @@ On Windows PowerShell: `$env:PORT=5001; $env:INSTANCE_ID="api-b"; npm start`. Ad
 - **Rate limits.** Chat (5 per 10 s per user), Ask the Match (10 per minute per IP) and authentication (30 per 15 minutes per IP) use one atomic Lua sliding-window script on Redis keyed by a SHA-256 of the identity. Switching instances does not reset them. If Redis is unavailable these requests fail closed with 503.
 - **AI coordination.** AI commentary and innings summaries are started only by the simulator leader. AI provider admission (requests per minute, the Groq daily reserve and in-flight capacity) is shared through Redis. Commentary and summaries are written only while their record is still pending, so a stale or duplicate worker cannot overwrite a newer result; deterministic fallbacks stay labelled `fallback`/`deterministic`.
 
-`GET /api/admin/redis/status` (admin token required) reports sanitized connection readiness, PING/PONG, SET/GET/DEL verification, local simulator leadership and fence, and `commandsSent` counters by command for this process. It never includes the URL. `GET /api/health` remains exactly `{"status":"ok"}`.
+For local development without Redis, set `RUNTIME_MODE=single-instance`. The server then keeps MongoDB journaling and local WebSocket delivery but disables distributed leadership, Pub/Sub, shared rate limits, match locks and shared AI admission. Distributed mode remains the default and fails startup if `REDIS_URL` is absent; the server never silently falls back.
+
+`GET /api/admin/redis/status` (admin token required) reports sanitized connection readiness, the last PING/PONG and SET/GET/DEL verification, local simulator leadership and fence, and `commandsSent` counters for this process. It performs no Redis commands while polling; administrators can explicitly re-run verification with `POST /api/admin/redis/verify`. The protected `/admin` page polls process-local metrics every 10 seconds; it does not claim to aggregate multiple instances. Neither endpoint includes the Redis URL. `GET /api/health` remains exactly `{"status":"ok"}`.
 
 ### Verification results (23 December 2026, Upstash Redis free plan, Mumbai)
 
@@ -348,6 +357,24 @@ Estimated continuous use: two instances with AI commentary for every ball ≈ 29
 - The journal keeps events for seven days; replay of older events relies on persisted balls.
 - The current Groq plan (10 requests per minute and 100 per day per model) cannot provide AI commentary for every delivery (20 a minute); most balls use the deterministic fallback, and once the daily quota is exhausted configured AI moderation fails closed, so chat posts return 503 until quota is available. The distributed tests therefore use a mock provider.
 - The AI queue and its metrics remain per process; only admission is shared.
-- Redis and AI status are available through admin APIs; there is no admin monitoring page beyond the match-centre Trigger Delivery control.
+- The admin operations page reports metrics for only the serving process; cross-instance aggregation is not implemented.
 - Crash failover was tested with `SIGKILL`; on Windows, `SIGTERM` to a child process also terminates it without running the graceful shutdown handler.
 - The free Upstash plan does not support continuous operation (see above), and these measurements are from one machine; they do not establish capacity beyond two instances and 50 clients.
+
+## Phase 6 Part 2: installable PWA and fan utilities
+
+- The client has an installable manifest, original Krikbuzz app icons, an install-help prompt and a user-confirmed service-worker update prompt. The service worker precaches only the app shell and static build assets, and uses the shell for offline page navigation; it does not cache authenticated API responses.
+- The match centre saves a sanitized public scorecard for up to five recent matches in IndexedDB. Cache records include the match cycle, ball sequence and last-saved time. Older-cycle or lower-sequence responses cannot overwrite newer records. When live data is unreachable, the app labels the scorecard as last known and disables predictions, chat, Ask the Match and admin delivery actions until REST state and the WebSocket are recovered.
+- Optional wicket notifications use the browser's explicit permission prompt, VAPID, and per-user/per-match subscriptions. Endpoints are accepted only from allow-listed HTTPS push-provider hosts and are not returned or logged. Durable notification jobs are uniquely keyed by match, cycle and ball, use bounded batches and concurrency, retry transient provider errors and remove expired subscriptions. A notification `tag` reduces visible duplicates, but external push delivery cannot be guaranteed exactly once if a process fails after a provider accepts a message.
+- Generate local VAPID settings with `npm run generate:vapid --workspace=server`. The command refuses to overwrite an existing key pair and writes values only to ignored `server/.env`; set `VAPID_SUBJECT` to a valid operator contact before production. Push remains disabled when the VAPID settings are incomplete.
+- Ask the Match supports optional browser speech recognition to populate the editable question field and speech synthesis for reading an answer. Speech recognition support and processing depend on the browser; transcripts still use the existing grounded Ask API and are never submitted automatically.
+- The protected `/admin` page displays actual instance, database, Redis, WebSocket, AI and push status. Redis PING/SET/GET/DEL are run at startup or on explicit administrator request, not on every page poll. AI counters and Redis command counts are per process.
+
+### Phase 6 Part 2 verification
+
+- Server suite: `npm test` — 15 suites passed, one suite skipped; 162 tests passed and 3 were skipped.
+- Isolated chat/prediction load test: 50/50 WebSocket clients connected; 42 deliveries reached every client with 0 missing and 0 duplicates; average/p95/maximum live delivery latency was 15.3/54/99 ms. Reconnect replay succeeded. Chat, prediction settlement and the AI moderation path ran with controlled mock moderation responses; no real provider quota was used.
+- Client offline-cache suite: 3/3 passed. Production build passed and generated a service worker with 27 precache entries.
+- Browser smoke against the local production preview: service worker controlled the page, manifest returned HTTP 200, 24 cached requests contained no `/api/` responses, and an offline direct navigation loaded the app shell before the protected route redirected to the cached login screen. Landing and login pages had no horizontal overflow at 390, 768 and 1366 px.
+
+The authenticated offline scorecard view and external browser push delivery were not verified in the browser; offline data sanitization, version ordering and retention are covered by automated tests. AI commentary remains quota-limited; deterministic fallback commentary is still used when the provider budget or output checks reject a response.

@@ -38,6 +38,10 @@ const envSchema = z.object({
       return false;
     }
   }, "GROQ_API_BASE_URL must be an https:// URL (http:// is allowed only for localhost mocks)"),
+  VAPID_PUBLIC_KEY: z.string().trim().default(""),
+  VAPID_PRIVATE_KEY: z.string().trim().default(""),
+  VAPID_SUBJECT: z.string().trim().default(""),
+  RUNTIME_MODE: z.enum(["distributed", "single-instance"]).default("distributed"),
   REDIS_KEY_PREFIX: z.string().trim().regex(/^[A-Za-z0-9_-][A-Za-z0-9:_-]{0,63}$/, "REDIS_KEY_PREFIX may contain only letters, digits, ':', '_' and '-'").default("krikbuzz"),
   INSTANCE_ID: z.string().trim().regex(/^[A-Za-z0-9_.-]{0,64}$/, "INSTANCE_ID may contain only letters, digits, '.', '_' and '-'").default(""),
   SIMULATOR_LEASE_MS: z.coerce.number().int().min(3000).max(120000).default(10000),
@@ -45,6 +49,12 @@ const envSchema = z.object({
 }).refine((env) => env.SIMULATOR_LEADER_POLL_MS * 2 < env.SIMULATOR_LEASE_MS, {
   message: "SIMULATOR_LEADER_POLL_MS must be less than half of SIMULATOR_LEASE_MS so the lease is renewed before it expires",
   path: ["SIMULATOR_LEADER_POLL_MS"]
+}).refine((env) => Boolean(env.VAPID_PUBLIC_KEY) === Boolean(env.VAPID_PRIVATE_KEY), {
+  message: "VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY must be configured together",
+  path: ["VAPID_PUBLIC_KEY"]
+}).refine((env) => !env.VAPID_PUBLIC_KEY || /^(https:\/\/|mailto:)/.test(env.VAPID_SUBJECT), {
+  message: "VAPID_SUBJECT must be an https:// URL or mailto: address when push is enabled",
+  path: ["VAPID_SUBJECT"]
 });
 
 function getEnv() {

@@ -4,7 +4,7 @@ import { api } from "../services/api";
 import { useLiveMatchStore } from "../store/liveMatchStore";
 import { useToast } from "./Toast";
 
-export default function FanChatPanel({ matchId = "demo", connectionState }) {
+export default function FanChatPanel({ matchId = "demo", connectionState, disabled = false }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -87,7 +87,8 @@ export default function FanChatPanel({ matchId = "demo", connectionState }) {
         <div><span className="eyebrow"><span className="eyebrow-line" /> REAL-TIME</span><h2 id="fan-chat-heading">Fan Arena</h2></div>
         <span className={connectionState === "Live" ? "chat-live" : "chat-offline"}>{connectionState}</span>
       </div>
-      {nextCursor && <button type="button" className="load-chat" onClick={loadOlder} disabled={loadingOlder}>{loadingOlder ? "Loading…" : "Load older messages"}</button>}
+      {nextCursor && <button type="button" className="load-chat" onClick={loadOlder} disabled={disabled || loadingOlder}>{loadingOlder ? "Loading…" : "Load older messages"}</button>}
+      {disabled && <p className="phase4-error" role="status">Chat is unavailable while offline.</p>}
       <div className="chat-messages" ref={listRef} role="log" aria-live="polite">
         {messages.length === 0 ? <p className="phase4-empty">Be the first fan to start the conversation.</p> : messages.map((message) => (
           <article className="chat-message" key={message.messageId}>
@@ -98,8 +99,8 @@ export default function FanChatPanel({ matchId = "demo", connectionState }) {
       </div>
       <form className="chat-compose" onSubmit={sendMessage}>
         <label htmlFor="fan-chat-text">Chat message</label>
-        <textarea id="fan-chat-text" value={text} maxLength={500} rows={2} onChange={(event) => { clientMessageIdRef.current = null; setText(event.target.value); }} onKeyDown={handleKeyDown} placeholder="Talk about the match…" />
-        <div className="chat-compose-footer"><span>{text.length}/500</span><button className="button button-green button-small" type="submit" disabled={!text.trim() || sending}><Send size={14} /> {sending ? "Sending…" : "Send"}</button></div>
+        <textarea id="fan-chat-text" value={text} maxLength={500} rows={2} disabled={disabled} onChange={(event) => { clientMessageIdRef.current = null; setText(event.target.value); }} onKeyDown={handleKeyDown} placeholder="Talk about the match…" />
+        <div className="chat-compose-footer"><span>{text.length}/500</span><button className="button button-green button-small" type="submit" disabled={disabled || !text.trim() || sending}><Send size={14} /> {sending ? "Sending…" : "Send"}</button></div>
       </form>
       {error && <p className="phase4-error" role="alert">{error}</p>}
       <p className="chat-guidelines">Keep it respectful. Messages are checked by {moderationMode === "groq" ? "AI-assisted moderation and safety filters" : "deterministic community safety filters"}. Posts are paused if active AI moderation is unavailable.</p>

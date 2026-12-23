@@ -14,6 +14,7 @@ class RedisService {
     this.lastError = null;
     this.statusSince = null;
     this.commandCounts = {};
+    this.lastVerification = null;
   }
 
   // Counts commands sent by this process, by command and by caller tag, so the Redis
@@ -109,12 +110,14 @@ class RedisService {
     const read = await this.publisher.get(key);
     await this.publisher.del(key);
     if (read !== value) throw new Error("Redis GET verification failed.");
-    return {
+    const verification = {
       ping,
       subscriberPing,
       setGetDelete: true,
       separateConnections: this.publisher !== this.subscriber
     };
+    this.lastVerification = { ...verification, verifiedAt: new Date().toISOString() };
+    return verification;
   }
 
   async publish(channel, value) {
@@ -144,6 +147,7 @@ class RedisService {
       separateConnections: Boolean(this.publisher && this.subscriber && this.publisher !== this.subscriber),
       connectedSince: this.statusSince,
       lastError: this.lastError,
+      lastVerification: this.lastVerification,
       commandsSent: { ...this.commandCounts }
     };
   }
