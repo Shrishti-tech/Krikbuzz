@@ -30,9 +30,10 @@ export function useLiveMatch(matchId = "demo") {
       const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
       const state = useLiveMatchStore.getState();
       const since = state.matchId === matchId ? state.lastSeq : 0;
+      const sinceEvent = state.matchId === matchId ? state.lastEventSeq : 0;
       const reconnectingMatch = state.matchId === matchId && state.lastSeq > 0;
       if (state.matchId !== matchId) {
-        useLiveMatchStore.setState({ matchId, scoreboard: null, recentDeliveries: [], lastSeq: 0 });
+        useLiveMatchStore.setState({ matchId, scoreboard: null, recentDeliveries: [], lastSeq: 0, lastEventSeq: 0 });
       }
       try {
         const response = await fetch(`${apiUrl}/matches/${encodeURIComponent(matchId)}?`);
@@ -53,6 +54,7 @@ export function useLiveMatch(matchId = "demo") {
                 applyDelivery({
                   type: "ball",
                   seq: ball.seq,
+                  eventSeq: ball.eventSeq,
                   matchId: ball.matchId,
                   innings: ball.innings,
                   matchCycle: ball.matchCycle,
@@ -76,7 +78,7 @@ export function useLiveMatch(matchId = "demo") {
         // Snapshot failure is recovered by replay over WebSocket.
       }
       await recoverPhase4State();
-      connect(since);
+      connect(since, sinceEvent);
     }
 
     // Re-reads prediction, leaderboard and chat state over REST. Runs before each
@@ -129,11 +131,12 @@ export function useLiveMatch(matchId = "demo") {
       }
     }
 
-    function connect(since) {
+    function connect(since, sinceEvent) {
       if (unmountedRef.current) return;
       setConnectionState(attemptRef.current === 0 ? "Connecting" : "Reconnecting");
       const url = getWebSocketUrl(matchId);
       url.searchParams.set("since", String(since));
+      url.searchParams.set("sinceEvent", String(sinceEvent));
       const socket = new WebSocket(url.toString());
       socketRef.current = socket;
 
@@ -145,8 +148,10 @@ export function useLiveMatch(matchId = "demo") {
       socket.onmessage = (event) => {
         try {
           const delivery = JSON.parse(event.data);
+          const recordEventCursor = () => useLiveMatchStore.getState().advanceEventSeq(delivery.eventSeq);
           if (delivery.type === "prediction_window") {
             useLiveMatchStore.setState({ predictionWindow: delivery });
+            recordEventCursor();
             return;
           }
           if (delivery.type === "leaderboard_update") {
@@ -157,25 +162,33 @@ export function useLiveMatch(matchId = "demo") {
               leaderboard,
               leaderboardCurrentUser: mine || state.leaderboardCurrentUser
             }));
+            recordEventCursor();
             return;
           }
           if (delivery.type === "prediction_settled") {
             useLiveMatchStore.getState().applySettlements(delivery.settlements);
+            recordEventCursor();
             return;
           }
           if (delivery.type === "chat_message") {
             useLiveMatchStore.getState().addChatMessage(delivery);
+            recordEventCursor();
             return;
           }
           if (delivery.type === "commentary_update") {
             useLiveMatchStore.getState().mergeAiCommentaries([delivery]);
+            recordEventCursor();
             return;
           }
           if (delivery.type === "innings_summary") {
             useLiveMatchStore.getState().upsertInningsSummary(delivery);
+            recordEventCursor();
             return;
           }
-          if (delivery.type !== "ball") return;
+          if (delivery.type !== "ball") {
+            recordEventCursor();
+            return;
+          }
           const state = useLiveMatchStore.getState();
           const expected = state.lastSeq + 1;
           if (delivery.seq > expected) {
@@ -183,7 +196,7 @@ export function useLiveMatch(matchId = "demo") {
             socket.close();
             return;
           }
-          applyDelivery(delivery);
+          if (!applyDelivery(delivery)) recordEventCursor();
         } catch {
           setConnectionState("Offline");
         }

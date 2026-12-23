@@ -9,6 +9,15 @@ const envSchema = z.object({
   MONGODB_URI: z.string().min(1, "MONGODB_URI is required"),
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
   JWT_EXPIRES_IN: z.string().default("7d"),
+  REDIS_URL: z.string().trim().default("").refine((value) => {
+    if (!value) return true;
+    try {
+      const parsed = new URL(value);
+      return parsed.protocol === "rediss:" && Boolean(parsed.hostname);
+    } catch {
+      return false;
+    }
+  }, "REDIS_URL must be a TLS rediss:// URL, not a CLI command"),
   AI_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
   AI_CHAT_MODERATION_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
   AI_COMMENTARY_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),

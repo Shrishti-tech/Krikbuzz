@@ -1,5 +1,7 @@
 const WebSocket = require("ws");
 const matchService = require("./matchService");
+const Match = require("../models/Match");
+const RealtimeEvent = require("../models/RealtimeEvent");
 
 class MatchWebSocketServer {
   constructor(httpServer) {
@@ -23,13 +25,15 @@ class MatchWebSocketServer {
     const url = new URL(request.url, "http://localhost");
     const matchId = url.searchParams.get("matchId");
     const sinceRaw = url.searchParams.get("since");
+    const sinceEventRaw = url.searchParams.get("sinceEvent") || "0";
     if (!matchId || typeof sinceRaw !== "string" || !/^\d+$/.test(sinceRaw)) {
       ws.close(1008, "matchId and non-negative since parameters are required");
       return;
     }
 
     const since = Number(sinceRaw);
-    if (!Number.isSafeInteger(since)) {
+    const sinceEvent = Number(sinceEventRaw);
+    if (!Number.isSafeInteger(since) || !Number.isSafeInteger(sinceEvent) || sinceEvent < 0) {
       ws.close(1008, "Invalid since sequence");
       return;
     }
@@ -43,6 +47,9 @@ class MatchWebSocketServer {
         ws,
         matchId,
         since,
+        sinceEvent,
+        lastSeq: since,
+        lastEventSeq: sinceEvent,
         replaying: true,
         liveBuffer: [],
         alive: true,
@@ -61,27 +68,36 @@ class MatchWebSocketServer {
       const match = await matchService.getMatch(client.matchId);
       const latestSeq = match ? match.currentSeq : client.since;
       const missed = await matchService.getBalls(client.matchId, client.since);
-      for (const ball of missed) {
+      for (const ball of missed.filter((entry) => !Number.isSafeInteger(entry.eventSeq))) {
         if (ball.seq <= latestSeq) {
           client.replayDelivered.add(ball.seq);
           await this.sendSafely(client, this.toBallMessage(ball));
         }
       }
+      const eventHighWatermark = Number.isSafeInteger(match?.eventSeq)
+        ? match.eventSeq
+        : client.lastEventSeq;
+      await this.replayPersistedEvents(client, eventHighWatermark);
       client.replaying = false;
       const seen = new Set(client.replayDelivered);
-      // Non-ball events (chat, predictions) buffered during replay are sent first,
-      // in arrival order; buffered balls follow in sequence order.
-      const buffered = client.liveBuffer;
-      const balls = buffered.filter((event) => event.type === "ball").sort((a, b) => a.seq - b.seq);
-      const others = buffered.filter((event) => event.type !== "ball");
-      for (const event of others) await this.sendSafely(client, event);
-      for (const delivery of balls) {
-        if (delivery.seq > client.since && !seen.has(delivery.seq)) {
-          seen.add(delivery.seq);
-          await this.sendSafely(client, delivery);
+      // Preserve the journal order for buffered events; old balls without a journal
+      // sequence fall back to their cricket sequence.
+      const buffered = client.liveBuffer.sort((a, b) => {
+        if (a.eventSeq && b.eventSeq) return a.eventSeq - b.eventSeq;
+        if (a.type === "ball" && b.type === "ball") return a.seq - b.seq;
+        return (a.eventSeq || 0) - (b.eventSeq || 0);
+      });
+      for (const event of buffered) {
+        if (event.type !== "ball" || (event.seq > client.lastSeq && !seen.has(event.seq))) {
+          if (event.type === "ball") seen.add(event.seq);
+          await this.sendSafely(client, event);
         }
       }
       client.liveBuffer = [];
+      if (client.recoverAfterReplay) {
+        client.recoverAfterReplay = false;
+        await this.replayPersistedEvents(client);
+      }
     } catch (error) {
       client.ws.close(1011, "Replay failed");
     }
@@ -93,6 +109,7 @@ class MatchWebSocketServer {
       innings: ball.innings,
       inningsIdentifier: ball.innings,
       matchCycle: ball.matchCycle,
+      eventSeq: ball.eventSeq,
       runs: ball.scoreAfterBall.runs,
       wickets: ball.scoreAfterBall.wickets,
       overs: `${Math.floor(ball.scoreAfterBall.legalBalls / 6)}.${ball.scoreAfterBall.legalBalls % 6}`,
@@ -103,6 +120,7 @@ class MatchWebSocketServer {
     return {
       type: "ball",
       seq: ball.seq,
+      eventSeq: ball.eventSeq,
       matchId: ball.matchId,
       innings: ball.innings,
       over: ball.over,
@@ -117,38 +135,100 @@ class MatchWebSocketServer {
       bowlerWicket: ball.bowlerWicket,
       matchCycle: ball.matchCycle,
       isLegal: ball.isLegal,
+      inningsComplete: ball.inningsComplete,
       scoreboard
     };
   }
 
+  async replayPersistedEvents(client, highWatermark) {
+    const ownsReplay = !client.replaying;
+    if (ownsReplay) client.replaying = true;
+    let cursor = client.lastEventSeq;
+    try {
+      let upperBound = highWatermark;
+      if (!Number.isSafeInteger(upperBound)) {
+        const match = await Match.findOne({ matchId: client.matchId }).select("eventSeq").lean();
+        upperBound = match?.eventSeq || cursor;
+      }
+      while (cursor < upperBound) {
+        const events = await RealtimeEvent.find({
+          matchId: client.matchId,
+          eventSeq: { $gt: cursor, $lte: upperBound }
+        }).sort({ eventSeq: 1 }).limit(500).lean();
+        if (!events.length) break;
+        for (const entry of events) {
+          const event = entry.payload;
+          if (event.type === "ball" && event.seq <= client.lastSeq) {
+            client.lastEventSeq = Math.max(client.lastEventSeq, entry.eventSeq);
+            cursor = entry.eventSeq;
+            continue;
+          }
+          if (event.type === "ball" && event.seq > client.lastSeq) {
+            await this.sendSafely(client, event);
+          } else {
+            await this.sendSafely(client, event);
+          }
+          cursor = entry.eventSeq;
+        }
+      }
+    } finally {
+      if (ownsReplay) {
+        client.replaying = false;
+        const buffered = client.liveBuffer.sort((a, b) => (a.eventSeq || 0) - (b.eventSeq || 0));
+        client.liveBuffer = [];
+        for (const event of buffered) {
+          if (event.eventSeq && event.eventSeq <= client.lastEventSeq) continue;
+          if (event.type === "ball" && event.seq <= client.lastSeq) continue;
+          await this.sendSafely(client, event);
+        }
+      }
+    }
+  }
+
   async sendSafely(client, delivery) {
     if (client.ws.readyState !== WebSocket.OPEN) return false;
+    if (delivery.type === "ball" && delivery.seq <= client.lastSeq) return false;
+    if (delivery.eventSeq && delivery.eventSeq <= client.lastEventSeq) return false;
     if (client.ws.bufferedAmount > 1024 * 1024) {
       client.ws.close(1013, "Client too slow");
       return false;
     }
     try {
       client.ws.send(JSON.stringify(delivery));
+      if (delivery.type === "ball") client.lastSeq = Math.max(client.lastSeq, delivery.seq);
+      if (Number.isSafeInteger(delivery.eventSeq)) {
+        client.lastEventSeq = Math.max(client.lastEventSeq, delivery.eventSeq);
+      }
       return true;
     } catch {
       return false;
     }
   }
 
+  bufferEvent(client, event) {
+    if (client.liveBuffer.length >= 1000) {
+      client.ws.close(1013, "Replay buffer exceeded");
+      return;
+    }
+    client.liveBuffer.push(event);
+  }
+
   async broadcast(delivery) {
     for (const client of this.clients) {
       if (client.matchId !== delivery.matchId) continue;
+      if (delivery.eventSeq && delivery.eventSeq <= client.lastEventSeq) continue;
       if (delivery.type !== "ball") {
         // Buffer during replay so chat and prediction events are not lost.
         if (client.replaying) {
-          if (client.liveBuffer.length < 1000) client.liveBuffer.push(delivery);
+          this.bufferEvent(client, delivery);
         } else {
           await this.sendSafely(client, delivery);
         }
         continue;
       }
+      if (delivery.seq <= client.lastSeq) continue;
       if (client.replaying) {
-        client.liveBuffer.push(delivery);
+        this.bufferEvent(client, delivery);
       } else {
         if (client.replayDelivered && client.replayDelivered.has(delivery.seq)) continue;
         await this.sendSafely(client, delivery);

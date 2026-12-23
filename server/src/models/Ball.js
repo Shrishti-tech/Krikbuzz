@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 const ballSchema = new mongoose.Schema({
   matchId: { type: String, required: true, trim: true },
   seq: { type: Number, required: true, min: 1 },
+  eventSeq: { type: Number, min: 1, default: null },
   innings: { type: Number, required: true, min: 1 },
   matchCycle: { type: Number, required: true, min: 1, default: 1 },
   over: { type: Number, required: true, min: 0 },

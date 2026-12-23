@@ -1,0 +1,77 @@
+const { randomUUID } = require("crypto");
+const Match = require("../models/Match");
+const Ball = require("../models/Ball");
+const RealtimeEvent = require("../models/RealtimeEvent");
+
+const CHANNEL = "krikbuzz:realtime:v1";
+
+class RealtimeEventBus {
+  constructor({ redisService, webSocketServer, instanceId = randomUUID() }) {
+    this.redisService = redisService;
+    this.webSocketServer = webSocketServer;
+    this.instanceId = instanceId;
+    this.started = false;
+  }
+
+  async start() {
+    if (this.started) return;
+    await this.redisService.subscribe(CHANNEL, async (raw) => {
+      try {
+        const message = JSON.parse(raw);
+        if (message.origin === this.instanceId || !message.event) return;
+        await this.webSocketServer.broadcast(message.event);
+      } catch (error) {
+        console.error("Redis realtime message could not be processed:", error.code || error.name || "ERROR");
+      }
+    });
+    this.started = true;
+    this.redisService.subscriber.on("ready", () => {
+      if (this.started) this.recoverConnectedClients().catch((error) => {
+        console.error("Redis realtime recovery failed:", error.code || error.name || "ERROR");
+      });
+    });
+  }
+
+  async broadcast(event) {
+    const updated = await Match.findOneAndUpdate(
+      { matchId: event.matchId },
+      { $inc: { eventSeq: 1 } },
+      { returnDocument: "after" }
+    );
+    if (!updated) throw new Error(`Cannot publish an event for unknown match ${event.matchId}.`);
+    const eventSeq = updated.eventSeq;
+    const publicEvent = { ...event, eventSeq };
+    const ballSeq = event.type === "ball" ? event.seq : null;
+    await RealtimeEvent.create({
+      matchId: event.matchId,
+      eventSeq,
+      type: event.type,
+      ballSeq,
+      payload: publicEvent
+    });
+    if (ballSeq) {
+      await Ball.updateOne({ matchId: event.matchId, seq: ballSeq }, { $set: { eventSeq } });
+    }
+
+    await this.webSocketServer.broadcast(publicEvent);
+    try {
+      await this.redisService.publish(CHANNEL, JSON.stringify({ origin: this.instanceId, event: publicEvent }));
+    } catch (error) {
+      console.error("Redis publish failed; event was persisted for recovery:", error.code || error.name || "ERROR");
+    }
+    return publicEvent;
+  }
+
+  async recoverConnectedClients() {
+    for (const client of this.webSocketServer.clients) {
+      if (client.ws.readyState !== 1) continue;
+      if (client.replaying) {
+        client.recoverAfterReplay = true;
+        continue;
+      }
+      await this.webSocketServer.replayPersistedEvents(client);
+    }
+  }
+}
+
+module.exports = { RealtimeEventBus, CHANNEL };

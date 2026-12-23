@@ -150,7 +150,7 @@ function enqueueInningsSummary(delivery) {
   });
 }
 
-async function recoverCompletedInnings() {
+async function recoverCompletedInnings(webSocketServer) {
   const completed = await Ball.aggregate([
     { $match: { $or: [{ inningsComplete: true }, { "scoreAfterBall.wickets": { $gte: 10 } }] } },
     { $sort: { seq: 1 } },
@@ -159,7 +159,25 @@ async function recoverCompletedInnings() {
   ]);
   let recovered = 0;
   for (const item of completed) {
-    await createForCompletedInnings(item);
+    const pending = await InningsSummary.exists({
+      matchId: item.matchId,
+      matchCycle: item.matchCycle,
+      innings: item.innings,
+      status: "pending"
+    });
+    const summary = await createForCompletedInnings(item);
+    if (pending && summary && summary.status !== "pending" && webSocketServer) {
+      await webSocketServer.broadcast({
+        type: "innings_summary",
+        matchId: summary.matchId,
+        matchCycle: summary.matchCycle,
+        innings: summary.innings,
+        summary: summary.summary,
+        highlights: summary.highlights,
+        status: summary.status,
+        provider: summary.provider
+      });
+    }
     recovered += 1;
   }
   return recovered;

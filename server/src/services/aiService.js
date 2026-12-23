@@ -24,6 +24,7 @@ class AiService {
     this.env = options.env || getEnv();
     this.fetch = options.fetch || globalThis.fetch;
     this.now = options.now || Date.now;
+    this.coordinator = options.coordinator || null;
     this.active = 0;
     this.queue = [];
     this.sequence = 0;
@@ -45,6 +46,10 @@ class AiService {
 
   isConfigured() {
     return this.env.AI_ENABLED && Boolean(this.env.GROQ_API_KEY);
+  }
+
+  setCoordinator(coordinator) {
+    this.coordinator = coordinator;
   }
 
   commentaryActive() {
@@ -102,6 +107,7 @@ class AiService {
       requestsLastMinute: this.recentRequestCount(),
       providerDailyRequestsRemaining: this.dailyRemaining,
       cooldownSeconds: this.cooldownSeconds(),
+      sharedCoordinator: Boolean(this.coordinator),
       inFlight: this.metrics.inFlight,
       queued: this.metrics.queued,
       requests: this.metrics.requests,
@@ -190,6 +196,8 @@ class AiService {
 
   async run(request) {
     const started = this.now();
+    let permit;
+    if (this.coordinator) permit = await this.coordinator.acquire(request.task, this.env.GROQ_MODEL);
     this.startedAt.push(started);
     this.metrics.requests += 1;
     this.metrics.requestsByTask = this.metrics.requestsByTask || {};
@@ -201,6 +209,11 @@ class AiService {
       throw error;
     } finally {
       this.metrics.latencyMs[request.task] = (this.metrics.latencyMs[request.task] || 0) + this.now() - started;
+      if (permit) {
+        await this.coordinator.release(permit).catch((error) => {
+          console.error("Shared AI permit release failed:", error.code || "REDIS_UNAVAILABLE");
+        });
+      }
     }
   }
 
@@ -221,10 +234,13 @@ class AiService {
     };
   }
 
-  recordProviderHeaders(response) {
+  async recordProviderHeaders(response) {
     const remaining = Number(response.headers?.get?.("x-ratelimit-remaining-requests"));
     if (response.headers?.get?.("x-ratelimit-remaining-requests") != null && Number.isFinite(remaining)) {
       this.dailyRemaining = remaining;
+      if (this.coordinator) {
+        await this.coordinator.updateDailyRemaining(this.env.GROQ_MODEL, remaining);
+      }
     }
   }
 
@@ -243,7 +259,7 @@ class AiService {
           body: JSON.stringify(this.buildBody(request)),
           signal: controller.signal
         });
-        this.recordProviderHeaders(response);
+        await this.recordProviderHeaders(response);
         if (!response.ok) {
           const error = new Error(`Groq returned HTTP ${response.status}.`);
           error.status = response.status;

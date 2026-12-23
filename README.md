@@ -7,10 +7,11 @@ Krikbuzz Live is a production-oriented MERN cricket match centre. It includes JW
 - Node.js 20.19 or newer
 - npm
 - MongoDB Atlas connection string (or a local MongoDB instance)
+- Redis Cloud TLS endpoint (`rediss://`) for the multi-instance server
 
 ## Setup
 
-1. Copy `.env.example` to `server/.env` and set `MONGODB_URI` and a unique `JWT_SECRET` of at least 32 characters.
+1. Copy `.env.example` to `server/.env` and set `MONGODB_URI`, a Redis Cloud `rediss://` `REDIS_URL`, and a unique `JWT_SECRET` of at least 32 characters.
 2. Install dependencies from the repository root:
 
    ```sh
@@ -32,6 +33,7 @@ Vite runs at `http://localhost:5173` and the API runs at `http://localhost:5000`
 | `PORT` | No | API port; defaults to `5000` |
 | `CLIENT_ORIGIN` | No | Allowed browser origin; defaults to `http://localhost:5173` |
 | `MONGODB_URI` | Yes | MongoDB connection string |
+| `REDIS_URL` | Yes to start the server | Redis URL using TLS (`rediss://`). The URL is never returned by status endpoints or logged. |
 | `JWT_SECRET` | Yes | JWT signing secret; minimum 32 characters |
 | `JWT_EXPIRES_IN` | No | Token lifetime; defaults to `7d` |
 | `AI_ENABLED` | No | Enables Groq-backed tasks; defaults to `true`. Without a key, deterministic fallbacks remain active. |
@@ -42,7 +44,7 @@ Vite runs at `http://localhost:5173` and the API runs at `http://localhost:5000`
 | `AI_MAX_CONCURRENCY` | No | Maximum in-flight provider requests; defaults to `6`. |
 | `AI_MAX_QUEUE` | No | Maximum queued provider requests; defaults to `100`. |
 | `AI_COMMENTARY_ENABLED` | No | Set `false` to keep AI for moderation, questions and summaries but use deterministic ball commentary; defaults to `true`. |
-| `AI_REQUESTS_PER_MINUTE` | No | Local cap matching the Groq account's requests-per-minute limit; `0` disables the cap. Defaults to `10`. |
+| `AI_REQUESTS_PER_MINUTE` | No | Shared production cap matching the configured Groq account's requests-per-minute limit; `0` disables the cap. Defaults to `10`. |
 | `AI_DAILY_RESERVE` | No | When Groq reports this many or fewer requests left for the day, commentary and summaries stop calling the provider so moderation and questions keep working. Defaults to `30`. |
 | `SEED_ADMIN_NAME` | For admin seeding | Admin display name |
 | `SEED_ADMIN_EMAIL` | For admin seeding | Admin email |
@@ -126,7 +128,7 @@ Set `VITE_API_URL` in the client environment for an external API origin; the Web
 - A batter appears in the batting table only after facing a delivery; until then they are listed in `yetToBat`.
 - Deliveries replayed over the WebSocket carry a partial scoreboard (score, overs, run rate). The client keeps the other fields, such as target and players, from its last full scoreboard until the next live delivery.
 - When a match ends the next one starts immediately. Its result stays on the scoreboard, labelled "Previous match", until the following match ends.
-- The simulator and its delivery lock run in a single API process; running several API instances against one database is not supported.
+- Production multi-instance simulation and event coordination require Redis as described in Phase 6 Part 1.
 
 ## Phase 4 predictions, leaderboard and fan chat
 
@@ -155,7 +157,7 @@ The main leaderboard is cumulative across match cycles for the demo match. It is
 - `POST /api/matches/:id/chat` — authenticated chat submission `{ text, clientMessageId? }`. Returns 201, 400 for an empty or over-500-character message, 401 without a token, 422 when moderation rejects it, and 429 (with `Retry-After`) when rate limited. If `clientMessageId` was already used by this fan, the stored message is returned with 200 and `duplicate: true`. It is not stored, broadcast or counted against the rate limit again.
 - `GET /api/matches/:id/chat?limit=30&before=<messageSeq>` — cursor-paginated chat history
 
-Chat is limited to five accepted messages per authenticated user within a rolling ten-second window. The limit is instance-local, bounded and in-memory; it does not survive restarts or enforce limits across API replicas. Accepted messages are stored in MongoDB with a unique message ID and a match-specific monotonic message sequence.
+Chat is limited to five accepted messages per authenticated user within a rolling ten-second window. Production uses a shared Redis rolling-window limiter; the test app without Redis uses a bounded in-memory fallback. Accepted messages are stored in MongoDB with a unique message ID and a match-specific monotonic message sequence.
 
 The deterministic moderation filter rejects explicit abusive language, threats, clearly hateful phrases, character repetition and repeated spam. Phase 5 can add AI review when Groq is configured; it does not replace the deterministic filter, and configured AI moderation fails closed when unavailable. Both layers may include false positives or miss nuanced harmful content.
 
@@ -202,7 +204,7 @@ On every reconnect the client re-reads the prediction window, its own prediction
 
 ### Phase 4 known limitations
 
-- The chat rate limiter and the match mutation queue are in-memory and per process. They do not survive restarts or coordinate across several API instances.
+- Without the Redis-enabled server runtime, the test app's chat rate limiter and match mutation queue use in-memory fallbacks. Production startup requires Redis and uses shared limits and mutation locks.
 - The Phase 4 moderation baseline is a deterministic word and phrase list. Phase 5 can add AI review when configured; either layer can miss nuanced abuse or produce false positives. A rejected message still uses one of the five rate-limit slots.
 - The client keeps at most 200 chat messages, 50 of the fan's own predictions and 100 leaderboard rows. Loading older chat beyond 200 messages drops the oldest from view.
 - Settlement runs right after the over's final delivery, outside the delivery lock. If the process stops between the two, the startup recovery settles the over.
@@ -220,7 +222,7 @@ Without a key, the server starts normally. Commentary and completed-innings summ
 
 AI calls use JSON response mode, schema/fact checks, a bounded priority queue, per-attempt timeouts, one retry for transient provider failures (5xx or timeout), and server-side failure/latency/queue counters. Moderation is prioritized over questions, summaries, and commentary.
 
-Requests are budgeted against the provider's limits. Commentary and summaries may use at most two thirds of `AI_REQUESTS_PER_MINUTE` and stop once Groq's reported daily remaining requests fall to `AI_DAILY_RESERVE`; when skipped they are persisted immediately with the deterministic fallback. A provider 429 is not retried: the service backs off for the `Retry-After` period and returns 503 with `Retry-After` to fans. A moderation or question request that could not start within `AI_REQUEST_TIMEOUT_MS` is rejected at once with `Retry-After` rather than waiting. Queue and metrics are process-local and are not intended to coordinate across multiple API replicas.
+Requests are budgeted against the provider's limits. Commentary and summaries may use at most two thirds of `AI_REQUESTS_PER_MINUTE` and stop once Groq's reported daily remaining requests fall to `AI_DAILY_RESERVE`; when skipped they are persisted immediately with the deterministic fallback. A provider 429 is not retried: the service backs off for the `Retry-After` period and returns 503 with `Retry-After` to fans. A moderation or question request that could not start within `AI_REQUEST_TIMEOUT_MS` is rejected at once with `Retry-After` rather than waiting. In the Redis-enabled server runtime, provider request admission, daily reserve and in-flight capacity are shared across instances; per-instance queue depth and metrics remain local.
 
 ### API and event behavior
 
@@ -248,7 +250,15 @@ AI commentary and summaries are generated only from persisted delivery/scorecard
 
 ### Phase 5 limitations
 
-- Groq model availability, quotas and latency depend on the configured account and region. The account used for the smoke test allows 10 requests per minute and 100 requests per day per model, which cannot support AI commentary for every ball (20 balls a minute): most balls use the deterministic fallback, and once the daily quota is used up, AI moderation fails closed and chat posts return 503 until the quota resets. A higher Groq tier, or `AI_CHAT_MODERATION_ENABLED=false`, avoids this.
+- Groq model availability, quotas and latency depend on the configured account and region. The account used for the smoke test allowed 10 requests per minute and 100 requests per day per model, which cannot support AI commentary for every ball (20 balls a minute): the smoke test persisted 8 Groq commentaries, rejected 2 outputs that invented figures, and used deterministic fallbacks for 72 balls. Continuous AI commentary is not supported by that quota. Groq limits vary by account, model and region; the model's documented base limits also include token-per-minute and token-per-day caps, so operators must check actual account limits and response headers. If the daily quota is exhausted, configured AI moderation fails closed and chat posts return 503 until quota becomes available. A higher tier may increase capacity but does not guarantee commentary for every delivery.
 - Grounding validation checks response structure, cited fact IDs and numeric values; it cannot prove every natural-language phrasing is semantically correct. The assistant therefore receives only a small, explicit match-data snapshot and does not have arbitrary database or tool access.
-- The AI queue and question/chat rate limits are in-memory and per process. Horizontal multi-instance operation requires shared queue/rate-limit coordination.
+- The test-only app configuration retains in-memory fallbacks; production startup requires Redis and shares question/chat rate limits and AI request admission across instances.
 - The simulator remains a simplified, always-live simulation; AI features do not add an external cricket data feed.
+
+## Phase 6 Part 1: Redis multi-instance coordination
+
+The production server requires `REDIS_URL` to be a TLS Redis URL (`rediss://`). Startup creates separate publisher and subscriber connections and verifies PING/PONG plus SET/GET/DEL. Redis Pub/Sub distributes the MongoDB-journaled event stream, while MongoDB's event journal has a seven-day retention index for WebSocket replay after reconnect. A Redis lease elects one simulator leader; a monotonically increasing MongoDB fence prevents an old leader from committing deliveries after leadership changes. Shared locks protect match mutations, and Redis scripts coordinate chat/Ask limits and AI RPM, daily reserve and in-flight capacity. Redis errors fail protected fan requests closed; server and WebSocket clients reconnect and replay from MongoDB.
+
+`GET /api/admin/redis/status` (admin token required) reports sanitized connection readiness, command verification and local simulator leadership; it never includes the configured URL. The public `/api/health` response is unchanged. Set `REDIS_INTEGRATION_TESTS=1` when running the server test suite to opt into tests that connect to the configured Redis endpoint; without that opt-in they are skipped and never contact Redis.
+
+**Operational validation is pending:** the Redis URL currently in the ignored developer env file did not pass TLS URL validation in this implementation session. No live Redis connection, two-process verification, distributed 50-client run, Redis outage/reconnect measurement or failover recovery time is claimed. These checks require a valid `rediss://` URL and a disposable shared MongoDB test database.

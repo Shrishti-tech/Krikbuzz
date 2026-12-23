@@ -9,18 +9,30 @@ const { fallbackCommentary } = require("./aiContentService");
 
 const FULL_BATTING_ORDERS = { India: INDIA_BATTING, Australia: AUSTRALIA_BATTING };
 const matchMutationQueues = new Map();
+let distributedLockManager = null;
+
+function setDistributedLockManager(manager) {
+  distributedLockManager = manager;
+}
 
 async function withMatchMutation(matchId, operation) {
   const previous = matchMutationQueues.get(matchId) || Promise.resolve();
   let release;
   const current = new Promise((resolve) => { release = resolve; });
-  matchMutationQueues.set(matchId, previous.catch(() => {}).then(() => current));
+  const queued = previous.catch(() => {}).then(() => current);
+  matchMutationQueues.set(matchId, queued);
   await previous.catch(() => {});
   try {
+    if (distributedLockManager) {
+      return await distributedLockManager.runExclusive(`match-mutation:${matchId}`, operation, {
+        ttlMs: 20000,
+        waitMs: 10000
+      });
+    }
     return await operation();
   } finally {
     release();
-    if (matchMutationQueues.get(matchId) === previous) matchMutationQueues.delete(matchId);
+    if (matchMutationQueues.get(matchId) === queued) matchMutationQueues.delete(matchId);
   }
 }
 
@@ -261,15 +273,7 @@ async function getAnalytics(matchId) {
   return { matchId, matchCycle: match.matchCycle, innings };
 }
 
-async function allocateSequence(matchId) {
-  return Match.findOneAndUpdate(
-    { matchId },
-    { $inc: { currentSeq: 1 } },
-    { returnDocument: "after", runValidators: true }
-  );
-}
-
-async function _generateDelivery(matchId, random = Math.random, settlementCallback = null) {
+async function _generateDelivery(matchId, random = Math.random, settlementCallback = null, leaderFence = null) {
   const match = await Match.findOne({ matchId });
   if (!match) {
     const error = new Error("Match not found.");
@@ -277,15 +281,49 @@ async function _generateDelivery(matchId, random = Math.random, settlementCallba
     throw error;
   }
   const snapshot = match.toObject ? match.toObject() : { ...match };
-  const allocated = await allocateSequence(matchId);
-  if (!allocated) throw new Error("Could not allocate delivery sequence.");
-  const seq = allocated.currentSeq;
-
+  if (leaderFence && (
+    snapshot.simulatorFence !== leaderFence.fence ||
+    snapshot.simulatorOwner !== leaderFence.owner
+  )) {
+    const error = new Error("Simulator leadership changed before delivery generation.");
+    error.status = 409;
+    error.code = "STALE_SIMULATOR_LEADER";
+    throw error;
+  }
+  const seq = snapshot.currentSeq + 1;
+  let stateCommitted = false;
   try {
     const result = applyDelivery(match, random);
     const event = result.event;
     const bowlerWicket = Boolean(event.wicket && ["bowled", "caught", "lbw", "stumped"].includes(event.dismissalType));
     const aiConfigured = aiService.commentaryActive();
+    const stateFields = { ...result.state };
+    delete stateFields.matchIdKey;
+    delete stateFields._id;
+    delete stateFields.createdAt;
+    delete stateFields.updatedAt;
+    delete stateFields.currentSeq;
+    delete stateFields.eventSeq;
+    delete stateFields.chatSeq;
+    delete stateFields.simulatorFence;
+    delete stateFields.simulatorOwner;
+    stateFields.currentSeq = seq;
+
+    const stateFilter = { matchId, currentSeq: snapshot.currentSeq };
+    if (leaderFence) {
+      stateFilter.simulatorFence = leaderFence.fence;
+      stateFilter.simulatorOwner = leaderFence.owner;
+    }
+    const stateUpdate = await Match.updateOne(stateFilter, { $set: stateFields });
+    if (stateUpdate.matchedCount !== 1) {
+      const error = new Error(leaderFence
+        ? "Simulator lost its database fencing token."
+        : "Match state changed while generating a delivery.");
+      error.status = 409;
+      error.code = leaderFence ? "STALE_SIMULATOR_LEADER" : "MATCH_STATE_CONFLICT";
+      throw error;
+    }
+    stateCommitted = true;
     const ballDoc = await Ball.create({
       matchId,
       seq,
@@ -311,17 +349,6 @@ async function _generateDelivery(matchId, random = Math.random, settlementCallba
       inningsComplete: result.inningsComplete
     });
 
-    const stateFields = { ...result.state };
-    delete stateFields.matchIdKey;
-    delete stateFields._id;
-    delete stateFields.createdAt;
-    delete stateFields.updatedAt;
-    delete stateFields.currentSeq;
-    // chatSeq is incremented atomically by chat posts that may run while this
-    // delivery is in flight; writing back the stale snapshot value would reuse
-    // message sequence numbers.
-    delete stateFields.chatSeq;
-    await Match.updateOne({ matchId }, { $set: stateFields });
     const delivery = {
       type: "ball",
       seq,
@@ -388,16 +415,31 @@ async function _generateDelivery(matchId, random = Math.random, settlementCallba
 
     return delivery;
   } catch (error) {
-    await Ball.deleteOne({ matchId, seq }).catch(() => {});
-    const { chatSeq, ...rollback } = snapshot;
-    await Match.updateOne({ matchId }, { $set: rollback }).catch(() => {});
+    await Ball.deleteOne({ matchId, seq }).catch((cleanupError) => {
+      console.error("Delivery rollback could not remove the ball:", cleanupError.code || cleanupError.name || "ERROR");
+    });
+    const rollback = { ...snapshot };
+    delete rollback._id;
+    delete rollback.__v;
+    delete rollback.chatSeq;
+    delete rollback.eventSeq;
+    delete rollback.simulatorFence;
+    delete rollback.simulatorOwner;
+    if (stateCommitted) {
+      await Match.updateOne(
+        { matchId, currentSeq: seq, ...(leaderFence ? { simulatorFence: leaderFence.fence, simulatorOwner: leaderFence.owner } : {}) },
+        { $set: rollback }
+      ).catch((cleanupError) => {
+        console.error("Delivery rollback could not restore match state:", cleanupError.code || cleanupError.name || "ERROR");
+      });
+    }
     throw error;
   }
 
 }
 
-async function generateDelivery(matchId, random = Math.random, settlementCallback = null) {
-  return withMatchMutation(matchId, () => _generateDelivery(matchId, random, settlementCallback));
+async function generateDelivery(matchId, random = Math.random, settlementCallback = null, leaderFence = null) {
+  return withMatchMutation(matchId, () => _generateDelivery(matchId, random, settlementCallback, leaderFence));
 }
 
 function buildScoreboard(match) {
@@ -444,5 +486,6 @@ module.exports = {
   getAnalytics,
   generateDelivery,
   withMatchMutation,
+  setDistributedLockManager,
   buildScoreboard
 };

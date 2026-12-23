@@ -22,6 +22,7 @@ export const useLiveMatchStore = create(
       scoreboard: null,
       recentDeliveries: [],
       lastSeq: 0,
+      lastEventSeq: 0,
       predictionWindow: null,
       // The signed-in fan's recent predictions (newest first, bounded).
       myPredictions: [],
@@ -32,6 +33,9 @@ export const useLiveMatchStore = create(
       aiCommentaries: [],
       inningsSummaries: [],
       setConnectionState: (connectionState) => set({ connectionState }),
+      advanceEventSeq: (eventSeq) => {
+        if (Number.isSafeInteger(eventSeq)) set((state) => ({ lastEventSeq: Math.max(state.lastEventSeq, eventSeq) }));
+      },
       setPredictionWindow: (predictionWindow) => set({ predictionWindow }),
       setMyPredictions: (predictions) => set({ myPredictions: predictions.slice(0, MAX_PREDICTIONS) }),
       upsertPrediction: (prediction) => {
@@ -75,11 +79,14 @@ export const useLiveMatchStore = create(
           // Replayed deliveries carry a partial scoreboard; keep fields they omit.
           scoreboard: delivery.scoreboard ? { ...state.scoreboard, ...delivery.scoreboard } : state.scoreboard,
           recentDeliveries: nextRecent,
-          lastSeq: delivery.seq
+          lastSeq: delivery.seq,
+          lastEventSeq: Number.isSafeInteger(delivery.eventSeq)
+            ? Math.max(state.lastEventSeq, delivery.eventSeq)
+            : state.lastEventSeq
         });
         return true;
       },
-      clearMatch: () => set({ scoreboard: null, recentDeliveries: [], lastSeq: 0 })
+      clearMatch: () => set({ scoreboard: null, recentDeliveries: [], lastSeq: 0, lastEventSeq: 0 })
     }),
     {
       name: "krikbuzz-live-match",
@@ -89,6 +96,7 @@ export const useLiveMatchStore = create(
         scoreboard: state.scoreboard,
         recentDeliveries: state.recentDeliveries,
         lastSeq: state.lastSeq,
+        lastEventSeq: state.lastEventSeq,
         predictionWindow: state.predictionWindow,
         myPredictions: state.myPredictions,
         leaderboard: state.leaderboard,

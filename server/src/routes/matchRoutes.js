@@ -108,7 +108,20 @@ router.post("/:id/ask", asyncHandler(async (req, res) => {
     throw error;
   }
   const key = createHash("sha256").update(String(req.ip || req.socket.remoteAddress || "unknown")).digest("hex");
-  const rate = askLimiter.check(key);
+  let rate;
+  if (req.app.locals.redisRateLimiter) {
+    try {
+      rate = await req.app.locals.redisRateLimiter.check("ask", key, { limit: 10, windowMs: 60_000 });
+    } catch (cause) {
+      console.error("Distributed Ask limit failed:", cause.code || cause.name || "ERROR");
+      const error = new Error("Distributed request protection is temporarily unavailable.");
+      error.status = 503;
+      error.code = "DISTRIBUTED_RATE_LIMIT_UNAVAILABLE";
+      throw error;
+    }
+  } else {
+    rate = askLimiter.check(key);
+  }
   if (!rate.allowed) {
     res.set("Retry-After", String(rate.retryAfterSeconds));
     const error = new Error("Too many match questions. Please try again later.");
@@ -127,7 +140,8 @@ router.post("/:id/ask", asyncHandler(async (req, res) => {
 router.post("/:id/simulate", authenticate, authorize("admin"), asyncHandler(async (req, res) => {
   const runtime = req.app.locals.matchRuntime;
   const delivery = await runtime.generateDelivery(req.params.id);
-  if (runtime.webSocketServer) await runtime.webSocketServer.broadcast(delivery);
+  if (req.app.locals.eventBus) await req.app.locals.eventBus.broadcast(delivery);
+  else if (runtime.webSocketServer) await runtime.webSocketServer.broadcast(delivery);
   res.status(201).json({ delivery });
 }));
 

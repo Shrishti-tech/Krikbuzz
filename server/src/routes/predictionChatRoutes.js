@@ -139,7 +139,24 @@ router.post("/:id/chat", authenticate, asyncHandler(async (req, res) => {
     if (existing) return res.status(200).json({ message: toPublicMessage(existing), duplicate: true });
   }
 
-  const limiter = chatLimiter.check(req.user._id);
+  let limiter;
+  if (req.app.locals.redisRateLimiter) {
+    try {
+      limiter = await req.app.locals.redisRateLimiter.check(
+        "chat",
+        req.user._id,
+        { limit: 5, windowMs: 10_000 }
+      );
+    } catch (cause) {
+      console.error("Distributed chat limit failed:", cause.code || cause.name || "ERROR");
+      const error = new Error("Distributed chat protection is temporarily unavailable.");
+      error.status = 503;
+      error.code = "DISTRIBUTED_RATE_LIMIT_UNAVAILABLE";
+      throw error;
+    }
+  } else {
+    limiter = chatLimiter.check(req.user._id);
+  }
   if (!limiter.allowed) {
     res.set("Retry-After", String(limiter.retryAfterSeconds));
     const error = new Error("You are sending messages too quickly. Please wait before trying again.");
@@ -209,7 +226,8 @@ router.post("/:id/chat", authenticate, asyncHandler(async (req, res) => {
   }
 
   const publicMessage = toPublicMessage(message);
-  if (req.app.locals.webSocketServer) await req.app.locals.webSocketServer.broadcast(publicMessage);
+  if (req.app.locals.eventBus) await req.app.locals.eventBus.broadcast(publicMessage);
+  else if (req.app.locals.webSocketServer) await req.app.locals.webSocketServer.broadcast(publicMessage);
   res.status(201).json({ message: publicMessage });
 }));
 
