@@ -69,7 +69,13 @@ class MatchWebSocketServer {
       }
       client.replaying = false;
       const seen = new Set(client.replayDelivered);
-      for (const delivery of client.liveBuffer.sort((a, b) => a.seq - b.seq)) {
+      // Non-ball events (chat, predictions) buffered during replay are sent first,
+      // in arrival order; buffered balls follow in sequence order.
+      const buffered = client.liveBuffer;
+      const balls = buffered.filter((event) => event.type === "ball").sort((a, b) => a.seq - b.seq);
+      const others = buffered.filter((event) => event.type !== "ball");
+      for (const event of others) await this.sendSafely(client, event);
+      for (const delivery of balls) {
         if (delivery.seq > client.since && !seen.has(delivery.seq)) {
           seen.add(delivery.seq);
           await this.sendSafely(client, delivery);
@@ -133,7 +139,12 @@ class MatchWebSocketServer {
     for (const client of this.clients) {
       if (client.matchId !== delivery.matchId) continue;
       if (delivery.type !== "ball") {
-        if (!client.replaying) await this.sendSafely(client, delivery);
+        // Buffer during replay so chat and prediction events are not lost.
+        if (client.replaying) {
+          if (client.liveBuffer.length < 1000) client.liveBuffer.push(delivery);
+        } else {
+          await this.sendSafely(client, delivery);
+        }
         continue;
       }
       if (client.replaying) {

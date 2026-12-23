@@ -840,3 +840,51 @@ body[data-theme="light"] .landing-live-copy p { color: #33475b; }
   .score-team strong { font-size: 18px; }
   .chart-card .recharts-text { font-size: 12px; }
 }
+
+/* Phase 4 QA: own rank outside the list, leaderboard scope note, previous prediction. */
+.leaderboard-own-rank,.leaderboard-scope { margin: 12px 0 0; color: var(--muted); font-size: 12px; }
+.leaderboard-own-rank { color: var(--white); font-weight: 600; }
+.previous-prediction { margin-top: 12px; opacity: .85; }
+
+/* Phase 4 light theme: the Phase 4 surfaces were dark-only, so light-mode text
+   (which inherits the dark --white colour) became unreadable on them. */
+body[data-theme="light"] .phase4-card,
+body[data-theme="light"] .leaderboard-table,
+body[data-theme="light"] .leaderboard-error,
+body[data-theme="light"] .leaderboard-empty { background: #f8fafc; }
+body[data-theme="light"] .leaderboard-page { background: #edf2f5; color: #102033; }
+body[data-theme="light"] .prediction-option,
+body[data-theme="light"] .chat-compose textarea { background: #ffffff; color: #102033; }
+body[data-theme="light"] .leaderboard-avatar,
+body[data-theme="light"] .chat-avatar { background: #e2e8f0; color: #334155; }
+body[data-theme="light"] .submitted-prediction strong,
+body[data-theme="light"] .chat-meta strong,
+body[data-theme="light"] .leaderboard-name,
+body[data-theme="light"] .chat-message p { color: #102033; }
+body[data-theme="light"] .prediction-context,
+body[data-theme="light"] .prediction-status,
+body[data-theme="light"] .prediction-options legend,
+body[data-theme="light"] .prediction-option small,
+body[data-theme="light"] .submitted-prediction span,
+body[data-theme="light"] .submitted-prediction small,
+body[data-theme="light"] .prediction-rules,
+body[data-theme="light"] .phase4-empty,
+body[data-theme="light"] .leaderboard-rank,
+body[data-theme="light"] .leaderboard-stats small,
+body[data-theme="light"] .chat-meta time,
+body[data-theme="light"] .chat-compose label,
+body[data-theme="light"] .chat-compose-footer,
+body[data-theme="light"] .chat-guidelines,
+body[data-theme="light"] .leaderboard-person small,
+body[data-theme="light"] .leaderboard-points small,
+body[data-theme="light"] .leaderboard-accuracy small,
+body[data-theme="light"] .leaderboard-error,
+body[data-theme="light"] .leaderboard-empty { color: #475569; }
+body[data-theme="light"] .status-open { color: #15803d; }
+body[data-theme="light"] .status-locked { color: #92400e; }
+body[data-theme="light"] .phase4-error { color: #b91c1c; }
+body[data-theme="light"] .chat-offline { color: #b45309; }
+body[data-theme="light"] .rank-2 .leaderboard-rank { color: #64748b; }
+body[data-theme="light"] .rank-1 .leaderboard-rank { color: #b45309; }
+body[data-theme="light"] .leaderboard-stats strong,
+body[data-theme="light"] .leaderboard-points strong { color: #15803d; }

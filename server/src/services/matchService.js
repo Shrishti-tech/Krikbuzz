@@ -40,6 +40,11 @@ async function repairBattingOrder(match) {
 async function initializeDemoMatch() {
   let match = await Match.findOne({ matchId: "demo" });
   if (!match) match = await Match.create(createInitialState("demo", 1));
+  // Matches saved before the fix kept completed=true after restarting a cycle,
+  // which closed the prediction window for every later cycle.
+  if (match.status === "live" && match.completed) {
+    match = await Match.findOneAndUpdate({ matchId: "demo" }, { $set: { completed: false } }, { returnDocument: "after" });
+  }
   return repairBattingOrder(match);
 }
 
@@ -303,6 +308,10 @@ async function _generateDelivery(matchId, random = Math.random, settlementCallba
     delete stateFields.createdAt;
     delete stateFields.updatedAt;
     delete stateFields.currentSeq;
+    // chatSeq is incremented atomically by chat posts that may run while this
+    // delivery is in flight; writing back the stale snapshot value would reuse
+    // message sequence numbers.
+    delete stateFields.chatSeq;
     await Match.updateOne({ matchId }, { $set: stateFields });
     const delivery = {
       type: "ball",
@@ -338,6 +347,8 @@ async function _generateDelivery(matchId, random = Math.random, settlementCallba
               type: "prediction_settled",
               matchId,
               settlements: settled.map((prediction) => ({
+                matchCycle: prediction.matchCycle,
+                innings: prediction.innings,
                 over: prediction.over,
                 bucket: prediction.bucket,
                 actualRuns: prediction.actualRuns,
@@ -368,7 +379,8 @@ async function _generateDelivery(matchId, random = Math.random, settlementCallba
     return delivery;
   } catch (error) {
     await Ball.deleteOne({ matchId, seq }).catch(() => {});
-    await Match.updateOne({ matchId }, { $set: snapshot }).catch(() => {});
+    const { chatSeq, ...rollback } = snapshot;
+    await Match.updateOne({ matchId }, { $set: rollback }).catch(() => {});
     throw error;
   }
 

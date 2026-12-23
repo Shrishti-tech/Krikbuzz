@@ -1,7 +1,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const { z } = require("zod");
-const { authenticate } = require("../middleware/auth");
+const { authenticate, optionalAuthenticate } = require("../middleware/auth");
 const asyncHandler = require("../utils/asyncHandler");
 const matchService = require("../services/matchService");
 const predictionService = require("../services/predictionService");
@@ -21,8 +21,21 @@ const predictionSchema = z.object({
 });
 
 const chatSchema = z.object({
-  text: z.string().trim().min(1, "Message cannot be empty").max(500, "Message cannot exceed 500 characters")
+  text: z.string().trim().min(1, "Message cannot be empty").max(500, "Message cannot exceed 500 characters"),
+  clientMessageId: z.string().trim().min(1).max(64).optional()
 });
+
+function toPublicMessage(message) {
+  return {
+    type: "chat_message",
+    matchId: message.matchId,
+    messageId: message.messageId,
+    messageSeq: message.messageSeq,
+    displayName: message.displayName,
+    text: message.text,
+    createdAt: message.createdAt
+  };
+}
 
 async function requireMatch(matchId) {
   const match = await matchService.getMatch(matchId);
@@ -88,14 +101,23 @@ router.get("/:id/predictions/status", asyncHandler(async (req, res) => {
   res.json(await predictionService.getPredictionWindow(match));
 }));
 
-router.get("/:id/leaderboard", asyncHandler(async (req, res) => {
+router.get("/:id/leaderboard", optionalAuthenticate, asyncHandler(async (req, res) => {
   await requireMatch(req.params.id);
-  const limit = Number(req.query.limit || 100);
-  const leaderboard = await predictionService.getLeaderboard(req.params.id, limit);
+  const pageSize = Math.min(Math.max(Number(req.query.limit) || 100, 1), 100);
+  const matchCycle = req.query.matchCycle !== undefined ? Number(req.query.matchCycle) : undefined;
+  if (matchCycle !== undefined && !(Number.isSafeInteger(matchCycle) && matchCycle > 0)) {
+    const error = new Error("matchCycle must be a positive integer.");
+    error.status = 400;
+    throw error;
+  }
+  const ranked = await predictionService.rankLeaderboard(req.params.id, { matchCycle });
   const currentUserId = req.user?._id ? String(req.user._id) : null;
   res.json({
-    leaderboard,
-    currentUser: currentUserId ? leaderboard.find((row) => row.userId === currentUserId) || null : null
+    scope: matchCycle ? "match_cycle" : "cumulative",
+    matchCycle: matchCycle || null,
+    leaderboard: ranked.slice(0, pageSize),
+    // The signed-in user's own row, even when they rank outside the returned page.
+    currentUser: currentUserId ? ranked.find((row) => row.userId === currentUserId) || null : null
   });
 }));
 
@@ -106,6 +128,12 @@ router.post("/:id/chat", authenticate, asyncHandler(async (req, res) => {
     const error = new Error(parsed.error.issues[0]?.message || "Invalid chat message.");
     error.status = 400;
     throw error;
+  }
+
+  const { clientMessageId } = parsed.data;
+  if (clientMessageId) {
+    const existing = await ChatMessage.findOne({ userId: req.user._id, clientMessageId }).lean();
+    if (existing) return res.status(200).json({ message: toPublicMessage(existing), duplicate: true });
   }
 
   const limiter = chatLimiter.check(req.user._id);
@@ -132,26 +160,29 @@ router.post("/:id/chat", authenticate, asyncHandler(async (req, res) => {
     { $inc: { chatSeq: 1 } },
     { returnDocument: "after", runValidators: true }
   );
-  const message = await ChatMessage.create({
-    matchId: req.params.id,
-    userId: req.user._id,
-    displayName: req.user.name,
-    text: parsed.data.text,
-    messageId: crypto.randomUUID(),
-    messageSeq: allocated.chatSeq,
-    moderationStatus: moderation.moderationStatus,
-    moderationReason: moderation.reason
-  });
+  let message;
+  try {
+    message = await ChatMessage.create({
+      matchId: req.params.id,
+      userId: req.user._id,
+      displayName: req.user.name,
+      text: parsed.data.text,
+      messageId: crypto.randomUUID(),
+      messageSeq: allocated.chatSeq,
+      clientMessageId,
+      moderationStatus: moderation.moderationStatus,
+      moderationReason: moderation.reason
+    });
+  } catch (error) {
+    // Two concurrent retries with the same clientMessageId: the loser returns the winner.
+    if (error.code === 11000 && clientMessageId) {
+      const existing = await ChatMessage.findOne({ userId: req.user._id, clientMessageId }).lean();
+      if (existing) return res.status(200).json({ message: toPublicMessage(existing), duplicate: true });
+    }
+    throw error;
+  }
 
-  const publicMessage = {
-    type: "chat_message",
-    matchId: message.matchId,
-    messageId: message.messageId,
-    messageSeq: message.messageSeq,
-    displayName: message.displayName,
-    text: message.text,
-    createdAt: message.createdAt
-  };
+  const publicMessage = toPublicMessage(message);
   if (req.app.locals.webSocketServer) await req.app.locals.webSocketServer.broadcast(publicMessage);
   res.status(201).json({ message: publicMessage });
 }));
@@ -168,15 +199,7 @@ router.get("/:id/chat", asyncHandler(async (req, res) => {
     .lean();
   const ordered = messages.reverse();
   res.json({
-    messages: ordered.map((message) => ({
-      type: "chat_message",
-      matchId: message.matchId,
-      messageId: message.messageId,
-      messageSeq: message.messageSeq,
-      displayName: message.displayName,
-      text: message.text,
-      createdAt: message.createdAt
-    })),
+    messages: ordered.map(toPublicMessage),
     nextCursor: messages.length === limit ? ordered[0]?.messageSeq || null : null
   });
 }));

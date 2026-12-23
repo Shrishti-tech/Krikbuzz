@@ -10,13 +10,22 @@ const buckets = [
   { value: "11+", label: "11+ runs", detail: "Big over" }
 ];
 
+// Innings identifiers keep counting across simulated matches (1, 2, 3, 4, …);
+// fans see the innings within the current match (1 or 2).
+const inningsInMatch = (identifier) => (identifier ? ((identifier - 1) % 2) + 1 : null);
+
 export default function PredictionPanel({ matchId, scoreboard }) {
   const [selected, setSelected] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const windowInfo = useLiveMatchStore((state) => state.predictionWindow);
-  const prediction = useLiveMatchStore((state) => state.prediction);
+  const myPredictions = useLiveMatchStore((state) => state.myPredictions);
   const toast = useToast();
+  // The prediction for the over currently open (or locked), and the latest earlier one.
+  const prediction = windowInfo?.targetOver
+    ? myPredictions.find((item) => item.matchCycle === windowInfo.matchCycle && item.innings === windowInfo.innings && item.over === windowInfo.targetOver) || null
+    : null;
+  const previous = myPredictions.find((item) => item !== prediction) || null;
 
   async function refresh() {
     try {
@@ -25,12 +34,7 @@ export default function PredictionPanel({ matchId, scoreboard }) {
         api.get(`/matches/${encodeURIComponent(matchId)}/predictions/me`)
       ]);
       useLiveMatchStore.setState({ predictionWindow: statusResponse.data });
-      const mine = (mineResponse.data.predictions || []).find((item) =>
-        item.matchCycle === statusResponse.data.matchCycle &&
-        item.innings === statusResponse.data.innings &&
-        item.over === statusResponse.data.targetOver
-      ) || null;
-      useLiveMatchStore.setState({ prediction: mine });
+      useLiveMatchStore.getState().setMyPredictions(mineResponse.data.predictions || []);
     } catch (requestError) {
       setError(requestError.response?.data?.message || "Prediction status could not be loaded.");
     }
@@ -51,7 +55,8 @@ export default function PredictionPanel({ matchId, scoreboard }) {
         over: windowInfo.targetOver,
         bucket: selected
       });
-      useLiveMatchStore.setState({ prediction: response.data.prediction });
+      useLiveMatchStore.getState().upsertPrediction(response.data.prediction);
+      setSelected("");
       toast("Prediction submitted.");
     } catch (requestError) {
       const message = requestError.response?.data?.message || "Prediction could not be submitted.";
@@ -84,7 +89,7 @@ export default function PredictionPanel({ matchId, scoreboard }) {
         <Trophy size={18} />
       </div>
       <div className="prediction-context">
-        <span>Innings {windowInfo?.innings || scoreboard?.inningsIdentifier || "—"}</span>
+        <span>Innings {inningsInMatch(windowInfo?.innings || scoreboard?.inningsIdentifier) || "—"}</span>
         <strong>{windowInfo?.targetOver ? `Over ${windowInfo.targetOver}` : "Unavailable"}</strong>
       </div>
       <p className={`prediction-status ${windowInfo?.open ? "status-open" : "status-locked"}`} role="status">{statusLabel}</p>
@@ -113,6 +118,17 @@ export default function PredictionPanel({ matchId, scoreboard }) {
         </form>
       )}
       {error && <p className="phase4-error" role="alert">{error}</p>}
+      {previous && (
+        <div className="submitted-prediction previous-prediction">
+          <span>Previous: innings {inningsInMatch(previous.innings)}, over {previous.over}</span>
+          <strong>{buckets.find((bucket) => bucket.value === previous.bucket)?.label || previous.bucket}</strong>
+          <small>
+            {previous.status === "settled"
+              ? `Actual: ${previous.actualRuns ?? "—"} runs (${previous.actualBucket || "—"}) · +${previous.pointsAwarded ?? 0} points`
+              : previous.status === "cancelled" ? "Cancelled: the over was not completed" : "Waiting for over completion"}
+          </small>
+        </div>
+      )}
       <div className="prediction-rules">
         <span>Correct +10</span><span>Adjacent +3</span><span>Incorrect +0</span>
       </div>

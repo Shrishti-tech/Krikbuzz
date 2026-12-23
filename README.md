@@ -56,7 +56,7 @@ npm test
 npm run build
 ```
 
-`npm test` runs unit tests, the 50-client WebSocket load test and MongoDB integration tests (`server/tests/match.integration.test.js`). The integration tests need a running MongoDB: by default they use `mongodb://127.0.0.1:27017`, create a throwaway `krikbuzz-test-*` database and drop it afterwards. Set `MONGODB_TEST_URI` to use another server; it must point at a disposable database.
+`npm test` runs unit tests, the two 50-client WebSocket load tests (`websocket.load.test.js` and `phase4.load.test.js`, which also simulates chat and predictions) and the MongoDB integration tests (`match.integration.test.js` and `phase4.integration.test.js`). The integration tests need a running MongoDB: by default they use `mongodb://127.0.0.1:27017`, create a throwaway `krikbuzz-test-*` database and drop it afterwards. Set `MONGODB_TEST_URI` to use another server; it must point at a disposable database.
 
 ## Phase 2: Simulated live cricket
 
@@ -137,11 +137,14 @@ The main leaderboard is cumulative across match cycles for the demo match. It is
 - `POST /api/matches/:id/predictions` — authenticated prediction submission
 - `GET /api/matches/:id/predictions/me` — authenticated prediction history
 - `GET /api/matches/:id/predictions/status` — current server-authoritative prediction window
-- `GET /api/matches/:id/leaderboard?limit=100` — public leaderboard
+- `GET /api/matches/:id/leaderboard?limit=100&matchCycle=<n>` — public leaderboard. Returns `{ scope, matchCycle, leaderboard, currentUser }`.
+  - Without `matchCycle` the scope is `cumulative`: points from every simulated match cycle of this match ID. This is what the Leaderboard tab and the `/leaderboard` page show.
+  - With `matchCycle` the scope is `match_cycle`: one simulated match only. An invalid value returns 400.
+  - When a valid token is sent, `currentUser` is the caller's own ranked row, even if it falls outside `limit`. Otherwise it is `null`.
 
 ### Fan chat API
 
-- `POST /api/matches/:id/chat` — authenticated chat submission
+- `POST /api/matches/:id/chat` — authenticated chat submission `{ text, clientMessageId? }`. Returns 201, 400 for an empty or over-500-character message, 401 without a token, 422 when moderation rejects it, and 429 (with `Retry-After`) when rate limited. If `clientMessageId` was already used by this fan, the stored message is returned with 200 and `duplicate: true`. It is not stored, broadcast or counted against the rate limit again.
 - `GET /api/matches/:id/chat?limit=30&before=<messageSeq>` — cursor-paginated chat history
 
 Chat is limited to five accepted messages per authenticated user within a rolling ten-second window. The limit is instance-local, bounded and in-memory; it does not survive restarts or enforce limits across API replicas. Accepted messages are stored in MongoDB with a unique message ID and a match-specific monotonic message sequence.
@@ -161,4 +164,38 @@ Chat identifiers are separate from cricket sequence numbers. Personal prediction
 
 ### Phase 4 routes and UI
 
-The protected Match Centre includes Predictions, Fan Arena and Leaderboard tabs. The dedicated `/leaderboard` route is also available. Prediction and chat state recover from REST after reconnection.
+The protected Match Centre includes Predictions, Fan Arena and Leaderboard tabs. The dedicated `/leaderboard` route is also available and updates live. Both show cumulative rankings and highlight the signed-in fan by user ID.
+
+On every reconnect the client re-reads the prediction window, its own predictions, the leaderboard and the latest chat page, both before and after the socket opens. Chat history is merged rather than replaced. While a client replays missed balls, the server buffers chat and prediction events and delivers them after the replay instead of dropping them. Each fan's own result is matched on match cycle, innings, over and bucket.
+
+### Phase 4 verification
+
+- **Automated tests:**
+  - [server/tests/phase4.integration.test.js](server/tests/phase4.integration.test.js) runs against MongoDB. It covers:
+    - submission, invalid input, duplicate and concurrent duplicate submissions
+    - locking on a wide or no-ball first delivery, and racing simulator deliveries
+    - 10/3/0 scoring with extras, and exactly-once settlement
+    - restart recovery, cancellation, and isolation between innings and cycles
+    - leaderboard ranking, tie-breaks and persistence
+    - chat validation, the rate limit (including concurrency and reset) and moderation
+    - plain-text storage, `clientMessageId` de-duplication, pagination and replay buffering
+  - [server/tests/phase4.load.test.js](server/tests/phase4.load.test.js) is the 50-client WebSocket test. It runs with prediction settlement and chat activity, and the simulator ticks every 250 ms.
+- **Browser:** two fan accounts in separate Edge sessions were checked against the production build:
+  - signup and login
+  - the shared live match
+  - predictions, locking and settlement
+  - live leaderboard updates
+  - chat, rate limiting and moderation
+  - reconnect recovery of balls and chat
+  - prediction history after refresh
+  - all eight tabs
+  - 390, 768 and 1366 px layouts
+  - WCAG AA text contrast in light and dark modes
+
+### Phase 4 known limitations
+
+- The chat rate limiter and the match mutation queue are in-memory and per process. They do not survive restarts or coordinate across several API instances.
+- Moderation is a deterministic word and phrase list, not AI. It can miss nuanced abuse and can produce false positives. A message rejected by moderation still uses one of the five rate-limit slots.
+- The client keeps at most 200 chat messages, 50 of the fan's own predictions and 100 leaderboard rows. Loading older chat beyond 200 messages drops the oldest from view.
+- Settlement runs right after the over's final delivery, outside the delivery lock. If the process stops between the two, the startup recovery settles the over.
+- Leaderboard ties on name and score fall back to user ID, which is deterministic but arbitrary.

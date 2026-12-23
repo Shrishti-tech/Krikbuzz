@@ -106,6 +106,9 @@ function resetMatchForInnings(match, state) {
     state.currentBowler = AUSTRALIA_BOWLERS[0];
     state.bowlerIndex = 0;
     state.status = "live";
+    // The next match is live: clear the previous match's completed flag (its
+    // result stays as the previous result). Predictions depend on this.
+    state.completed = false;
   }
 }
 

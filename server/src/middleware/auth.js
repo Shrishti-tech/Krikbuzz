@@ -31,4 +31,17 @@ function authorize(...roles) {
   };
 }
 
-module.exports = { authenticate, authorize };
+// Attaches req.user when a valid token is sent; otherwise continues anonymously.
+const optionalAuthenticate = asyncHandler(async (req, res, next) => {
+  const authorization = req.get("authorization");
+  if (!authorization || !authorization.startsWith("Bearer ")) return next();
+  try {
+    const payload = jwt.verify(authorization.slice(7), getEnv().JWT_SECRET);
+    req.user = await User.findById(payload.sub);
+  } catch {
+    req.user = null;
+  }
+  next();
+});
+
+module.exports = { authenticate, authorize, optionalAuthenticate };

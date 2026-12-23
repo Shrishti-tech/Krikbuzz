@@ -75,45 +75,39 @@ export function useLiveMatch(matchId = "demo") {
       } catch {
         // Snapshot failure is recovered by replay over WebSocket.
       }
+      await recoverPhase4State();
+      connect(since);
+    }
+
+    // Re-reads prediction, leaderboard and chat state over REST. Runs before each
+    // (re)connect and again once the socket is open, closing the gap between the two.
+    async function recoverPhase4State() {
+      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+      const base = `${apiUrl}/matches/${encodeURIComponent(matchId)}`;
+      const token = useAuthStore.getState().token;
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
       try {
-        const [statusResponse, leaderboardResponse, chatResponse] = await Promise.all([
-          fetch(`${apiUrl}/matches/${encodeURIComponent(matchId)}/predictions/status`),
-          fetch(`${apiUrl}/matches/${encodeURIComponent(matchId)}/leaderboard?limit=20`),
-          fetch(`${apiUrl}/matches/${encodeURIComponent(matchId)}/chat?limit=30`)
+        const [statusResponse, leaderboardResponse, chatResponse, mineResponse] = await Promise.all([
+          fetch(`${base}/predictions/status`),
+          fetch(`${base}/leaderboard?limit=100`, { headers }),
+          fetch(`${base}/chat?limit=30`),
+          token ? fetch(`${base}/predictions/me`, { headers }) : Promise.resolve(null)
         ]);
-        if (statusResponse.ok) {
-          useLiveMatchStore.setState({ predictionWindow: await statusResponse.json() });
-        }
+        const store = useLiveMatchStore.getState();
+        if (statusResponse.ok) useLiveMatchStore.setState({ predictionWindow: await statusResponse.json() });
         if (leaderboardResponse.ok) {
           const payload = await leaderboardResponse.json();
-          useLiveMatchStore.setState({ leaderboard: payload.leaderboard || [] });
+          useLiveMatchStore.setState({ leaderboard: payload.leaderboard || [], leaderboardCurrentUser: payload.currentUser || null });
         }
         if (chatResponse.ok) {
           const payload = await chatResponse.json();
-          useLiveMatchStore.setState({
-            chatMessages: (payload.messages || []).slice(-200),
-            chatNextCursor: payload.nextCursor
-          });
+          store.mergeChatMessages(payload.messages || []);
+          if (!useLiveMatchStore.getState().chatNextCursor) useLiveMatchStore.setState({ chatNextCursor: payload.nextCursor });
         }
-        const token = useAuthStore.getState().token;
-        if (token) {
-          const predictionResponse = await fetch(`${apiUrl}/matches/${encodeURIComponent(matchId)}/predictions/me`, {
-            headers: { Authorization: `Bearer ${token}` }
-          });
-          if (predictionResponse.ok) {
-            const payload = await predictionResponse.json();
-            const window = useLiveMatchStore.getState().predictionWindow;
-            const current = (payload.predictions || []).find((item) =>
-              window && item.matchCycle === window.matchCycle &&
-              item.innings === window.innings && item.over === window.targetOver
-            ) || null;
-            useLiveMatchStore.setState({ prediction: current });
-          }
-        }
+        if (mineResponse?.ok) store.setMyPredictions((await mineResponse.json()).predictions || []);
       } catch {
         // Live state remains available through the WebSocket events.
       }
-      connect(since);
     }
 
     function connect(since) {
@@ -127,6 +121,7 @@ export function useLiveMatch(matchId = "demo") {
       socket.onopen = () => {
         attemptRef.current = 0;
         setConnectionState("Live");
+        if (since > 0) recoverPhase4State();
       };
       socket.onmessage = (event) => {
         try {
@@ -136,20 +131,17 @@ export function useLiveMatch(matchId = "demo") {
             return;
           }
           if (delivery.type === "leaderboard_update") {
-            useLiveMatchStore.setState({ leaderboard: delivery.leaderboard || [] });
+            const leaderboard = delivery.leaderboard || [];
+            const userId = useAuthStore.getState().user?.id;
+            const mine = leaderboard.find((row) => row.userId === userId);
+            useLiveMatchStore.setState((state) => ({
+              leaderboard,
+              leaderboardCurrentUser: mine || state.leaderboardCurrentUser
+            }));
             return;
           }
           if (delivery.type === "prediction_settled") {
-            const state = useLiveMatchStore.getState();
-            const settlement = delivery.settlements?.find((item) =>
-              state.prediction &&
-              item.over === state.prediction.over
-            );
-            if (settlement) {
-              useLiveMatchStore.setState({
-                prediction: { ...state.prediction, status: "settled", ...settlement }
-              });
-            }
+            useLiveMatchStore.getState().applySettlements(delivery.settlements);
             return;
           }
           if (delivery.type === "chat_message") {

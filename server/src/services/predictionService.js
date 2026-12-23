@@ -4,6 +4,7 @@ const Match = require("../models/Match");
 const User = require("../models/User");
 
 const BUCKETS = ["0-5", "6-10", "11+"];
+const MAX_OVERS = 20;
 
 function bucketForRuns(runs) {
   if (runs <= 5) return "0-5";
@@ -24,7 +25,9 @@ function nextEligibleOver(match) {
   if (match.inningsWickets >= 10) return null;
   if (match.currentInnings === 2 && match.target && match.inningsRuns >= match.target) return null;
   if ((match.legalBalls || 0) === 0) return 1;
-  return Math.floor(((match.legalBalls || 0) - 1) / 6) + 2;
+  const over = Math.floor(((match.legalBalls || 0) - 1) / 6) + 2;
+  // A T20 innings has 20 overs: during the 20th there is no next over to predict.
+  return over <= MAX_OVERS ? over : null;
 }
 
 async function isOverStarted(match) {
@@ -137,10 +140,13 @@ async function cancelInningsPredictions(matchId, matchCycle, inningsIdentifier) 
   );
 }
 
-async function getLeaderboard(matchId, limit = 100) {
-  const pageSize = Math.min(Math.max(Number(limit) || 100, 1), 100);
+// Full ranking for a match. Without matchCycle it is cumulative across every
+// simulated match cycle of this match ID; with matchCycle it covers one cycle.
+async function rankLeaderboard(matchId, { matchCycle } = {}) {
+  const filter = { matchId, status: "settled" };
+  if (Number.isSafeInteger(matchCycle) && matchCycle > 0) filter.matchCycle = matchCycle;
   const rows = await Prediction.aggregate([
-    { $match: { matchId, status: "settled" } },
+    { $match: filter },
     {
       $group: {
         _id: "$userId",
@@ -175,24 +181,45 @@ async function getLeaderboard(matchId, limit = 100) {
     b.accuracy - a.accuracy ||
     a.displayName.localeCompare(b.displayName) ||
     a.userId.localeCompare(b.userId)
-  ).slice(0, pageSize).map((row, index) => ({ rank: index + 1, ...row }));
+  ).map((row, index) => ({ rank: index + 1, ...row }));
 
   return ranked;
 }
 
+async function getLeaderboard(matchId, limit = 100, options = {}) {
+  const pageSize = Math.min(Math.max(Number(limit) || 100, 1), 100);
+  return (await rankLeaderboard(matchId, options)).slice(0, pageSize);
+}
+
+// After a restart, settle predictions whose over was completed but never settled,
+// and cancel those whose over can no longer be completed. Predictions for the
+// over in progress or the next over stay pending for the simulator to settle.
 async function recoverUnsettledPredictions() {
   const pending = await Prediction.find({ status: "pending" }).lean();
+  const summary = { settled: 0, cancelled: 0, pending: 0 };
   for (const prediction of pending) {
-    const match = await Match.findOne({ matchId: prediction.matchId });
-    if (!match) continue;
-    if (match.matchCycle !== prediction.matchCycle || match.inningsIdentifier < prediction.innings) {
-      await Prediction.updateOne({ _id: prediction._id, status: "pending" }, {
-        $set: { status: "cancelled", settledAt: new Date(), pointsAwarded: 0 }
-      });
+    const settled = await settleOver(prediction.matchId, prediction.matchCycle, prediction.innings, prediction.over - 1);
+    if (settled.some((item) => String(item._id) === String(prediction._id))) {
+      summary.settled += 1;
       continue;
     }
-    await settleOver(prediction.matchId, prediction.matchCycle, prediction.innings, prediction.over - 1);
+    const match = await Match.findOne({ matchId: prediction.matchId }).lean();
+    const currentOver = match ? Math.floor((match.legalBalls || 0) / 6) + 1 : null;
+    const stillPlayable = Boolean(match) &&
+      match.matchCycle === prediction.matchCycle &&
+      match.inningsIdentifier === prediction.innings &&
+      nextEligibleOver(match) !== null &&
+      prediction.over >= currentOver;
+    if (stillPlayable) {
+      summary.pending += 1;
+      continue;
+    }
+    const cancelled = await Prediction.updateOne({ _id: prediction._id, status: "pending" }, {
+      $set: { status: "cancelled", settledAt: new Date(), pointsAwarded: 0 }
+    });
+    summary.cancelled += cancelled.modifiedCount;
   }
+  return summary;
 }
 
 module.exports = {
@@ -205,5 +232,7 @@ module.exports = {
   settleOver,
   cancelInningsPredictions,
   getLeaderboard,
-  recoverUnsettledPredictions
+  rankLeaderboard,
+  recoverUnsettledPredictions,
+  MAX_OVERS
 };

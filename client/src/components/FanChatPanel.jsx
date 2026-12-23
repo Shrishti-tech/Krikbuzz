@@ -12,6 +12,8 @@ export default function FanChatPanel({ matchId = "demo", connectionState }) {
   const messages = useLiveMatchStore((state) => state.chatMessages);
   const nextCursor = useLiveMatchStore((state) => state.chatNextCursor);
   const listRef = useRef(null);
+  // One ID per composed message, reused on retry so the server stores it only once.
+  const clientMessageIdRef = useRef(null);
   const toast = useToast();
 
   useEffect(() => {
@@ -28,13 +30,8 @@ export default function FanChatPanel({ matchId = "demo", connectionState }) {
       const response = await api.get(`/matches/${encodeURIComponent(matchId)}/chat`, {
         params: { limit: 30, before: nextCursor }
       });
-      const older = response.data.messages || [];
-      useLiveMatchStore.setState((state) => ({
-        chatMessages: [...older, ...state.chatMessages].filter((item, index, all) =>
-          all.findIndex((candidate) => candidate.messageId === item.messageId) === index
-        ).slice(-200),
-        chatNextCursor: response.data.nextCursor
-      }));
+      useLiveMatchStore.getState().mergeChatMessages(response.data.messages || []);
+      useLiveMatchStore.setState({ chatNextCursor: response.data.nextCursor });
     } catch {
       setError("Older messages could not be loaded.");
     } finally {
@@ -48,8 +45,13 @@ export default function FanChatPanel({ matchId = "demo", connectionState }) {
     setSending(true);
     setError("");
     try {
-      const response = await api.post(`/matches/${encodeURIComponent(matchId)}/chat`, { text });
+      if (!clientMessageIdRef.current) {
+        // randomUUID needs a secure context (HTTPS or localhost); fall back elsewhere.
+        clientMessageIdRef.current = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      }
+      const response = await api.post(`/matches/${encodeURIComponent(matchId)}/chat`, { text, clientMessageId: clientMessageIdRef.current });
       useLiveMatchStore.getState().addChatMessage(response.data.message);
+      clientMessageIdRef.current = null;
       setText("");
     } catch (requestError) {
       const message = requestError.response?.data?.message || "Message could not be sent.";
@@ -85,7 +87,7 @@ export default function FanChatPanel({ matchId = "demo", connectionState }) {
       </div>
       <form className="chat-compose" onSubmit={sendMessage}>
         <label htmlFor="fan-chat-text">Chat message</label>
-        <textarea id="fan-chat-text" value={text} maxLength={500} rows={2} onChange={(event) => setText(event.target.value)} onKeyDown={handleKeyDown} placeholder="Talk about the match…" />
+        <textarea id="fan-chat-text" value={text} maxLength={500} rows={2} onChange={(event) => { clientMessageIdRef.current = null; setText(event.target.value); }} onKeyDown={handleKeyDown} placeholder="Talk about the match…" />
         <div className="chat-compose-footer"><span>{text.length}/500</span><button className="button button-green button-small" type="submit" disabled={!text.trim() || sending}><Send size={14} /> {sending ? "Sending…" : "Send"}</button></div>
       </form>
       {error && <p className="phase4-error" role="alert">{error}</p>}

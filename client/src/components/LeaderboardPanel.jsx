@@ -8,6 +8,7 @@ export default function LeaderboardPanel({ matchId = "demo", compact = false }) 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const leaderboard = useLiveMatchStore((state) => state.leaderboard);
+  const mine = useLiveMatchStore((state) => state.leaderboardCurrentUser);
   const currentUser = useAuthStore((state) => state.user);
 
   async function load() {
@@ -15,7 +16,7 @@ export default function LeaderboardPanel({ matchId = "demo", compact = false }) 
     setError("");
     try {
       const response = await api.get(`/matches/${encodeURIComponent(matchId)}/leaderboard?limit=${compact ? 5 : 100}`);
-      useLiveMatchStore.setState({ leaderboard: response.data.leaderboard || [] });
+      useLiveMatchStore.setState({ leaderboard: response.data.leaderboard || [], leaderboardCurrentUser: response.data.currentUser || null });
     } catch (requestError) {
       setError(requestError.response?.data?.message || "Leaderboard could not be loaded.");
     } finally {
@@ -35,7 +36,7 @@ export default function LeaderboardPanel({ matchId = "demo", compact = false }) 
       <div className="leaderboard-list" role="table" aria-label="Fan leaderboard">
         {leaderboard.map((row) => {
           const initials = row.displayName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
-          const isCurrent = currentUser?.name === row.displayName;
+          const isCurrent = Boolean(currentUser?.id) && currentUser.id === row.userId;
           return (
             <div key={row.userId} role="row" className={`leaderboard-row rank-${row.rank} ${isCurrent ? "current-user" : ""}`}>
               <span className="leaderboard-rank" aria-label={`Rank ${row.rank}`}>
@@ -48,6 +49,10 @@ export default function LeaderboardPanel({ matchId = "demo", compact = false }) 
           );
         })}
       </div>
+      {mine && !leaderboard.some((row) => row.userId === mine.userId) && (
+        <p className="leaderboard-own-rank">Your rank: #{mine.rank} · {mine.totalPoints} points</p>
+      )}
+      <p className="leaderboard-scope">Cumulative across every simulated match of this fixture.</p>
     </section>
   );
 }
