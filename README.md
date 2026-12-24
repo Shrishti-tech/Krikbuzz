@@ -7,12 +7,79 @@ Krikbuzz Live is a production-oriented MERN cricket match centre. It includes JW
 - API health: https://backend-production-1b918b30.up.railway.app/api/health
 - Hosting: Vercel (frontend), Railway (backend, single-instance mode) and MongoDB Atlas (database). See [DEPLOYMENT.md](DEPLOYMENT.md#0-live-production-deployment-24-december-2026) for the deployment record, verification results and limitations.
 
+## Features
+
+- **Accounts:** signup and login with bcrypt-hashed passwords and JWTs; fan and admin roles; an admin-only operations page.
+- **Always-live simulated T20:** the server bowls a delivery about every 3 seconds whether or not anyone is watching. Each ball is stored in MongoDB with a sequence number, so the match resumes exactly where it stopped after a restart.
+- **Real time:** WebSocket updates for every ball, with replay of missed balls on reconnect (`since=<seq>`).
+- **Match centre:** nine tabs: Overview, Scorecard, Commentary, Analytics, Match Info, Predictions, Fan Arena, Leaderboard and Ask the Match.
+- **Predictions and leaderboard:** predict the runs in the next over; predictions lock when the over starts, and settle to +10, +3 or 0 points.
+- **Fan chat:** rate limited and moderated by AI before it is stored. Moderation fails closed: if the AI is unavailable, the message is refused.
+- **AI features (Groq):** ball commentary, grounded answers to fan questions, and innings summaries. Every number an answer or summary uses must come from the match data. When the AI is unavailable or over budget, a labelled deterministic version is shown instead.
+- **PWA:** installable, with a saved scorecard that works offline and catches up on reconnect.
+- **Wicket push notifications** through Web Push (VAPID).
+- **Voice:** speak a question to Ask the Match, and have answers read aloud (Web Speech API).
+- **Scaling:** Redis leadership, fencing, Pub/Sub fan-out and shared rate limits for running several API instances (`RUNTIME_MODE=distributed`). This was verified locally with two instances. Production runs one instance without Redis.
+
+## Stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | React 18, Vite 6, React Router, zustand, Recharts, `vite-plugin-pwa` (Workbox), IndexedDB |
+| Backend | Node.js 22, Express, `ws`, Mongoose 9, zod, `web-push`, Helmet, `express-rate-limit` |
+| Data and coordination | MongoDB Atlas; Redis (TLS, native protocol) in distributed mode only |
+| AI | Groq `openai/gpt-oss-120b`, with per-minute and daily budgets |
+| Hosting | Vercel (frontend), Railway (backend), MongoDB Atlas M0 |
+| Tests | Jest and supertest (server), `node --test` with `fake-indexeddb` (client) |
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    UI[React PWA] --- SW[Service worker + IndexedDB scorecard]
+  end
+  UI -- HTTPS /api --> API
+  UI -- WSS /ws --> WS
+  Vercel[Vercel static hosting] -- app shell --> UI
+  subgraph Railway["Railway backend (single instance)"]
+    API[Express REST API] --- WS[WebSocket server]
+    SIM[Match simulator, 3 s per ball] --> WS
+    SIM --> AI[AI service with budget]
+    API --> AI
+    SIM --> PUSH[Push service]
+  end
+  API --> DB[(MongoDB Atlas)]
+  SIM --> DB
+  AI --> GROQ[Groq API]
+  PUSH --> WP[Browser push services]
+  API -. distributed mode only .-> REDIS[(Redis: leadership, Pub/Sub, shared limits)]
+```
+
+## Screenshots
+
+These are from the deployed site, taken on 24 December 2026.
+
+| Match centre (dark) | Match centre (light) |
+| --- | --- |
+| ![Match centre overview](docs/screenshots/match-overview.png) | ![Match centre in the light theme](docs/screenshots/match-overview-light.png) |
+| **Scorecard** | **Analytics** |
+| ![Scorecard tab](docs/screenshots/scorecard.png) | ![Analytics tab](docs/screenshots/analytics.png) |
+| **Predictions** | **Fan Arena (moderated chat)** |
+| ![Predictions tab](docs/screenshots/predictions.png) | ![Fan Arena tab](docs/screenshots/fan-arena.png) |
+| **Ask the Match and innings summaries** | **Commentary** |
+| ![Ask the Match tab](docs/screenshots/ask-the-match.png) | ![Commentary tab](docs/screenshots/commentary.png) |
+| **Landing page** | **Admin operations** |
+| ![Landing page](docs/screenshots/landing.png) | ![Admin operations page](docs/screenshots/admin.png) |
+
+<img src="docs/screenshots/mobile-match.png" alt="Match centre on a 390 px phone" width="260">
+
 ## Requirements
 
 - Node.js 22.x (pinned in `engines`)
 - npm
 - MongoDB Atlas connection string (or a local MongoDB instance)
-- A TLS Redis endpoint (`rediss://`) with Lua scripting and Pub/Sub, for example Upstash Redis (verified with Upstash, Redis 8.4)
+- For distributed mode only: a TLS Redis endpoint (`rediss://`) with Lua scripting and Pub/Sub, for example Upstash Redis (verified with Upstash, Redis 8.4). With `RUNTIME_MODE=single-instance` no Redis is needed.
 
 ## Setup
 
@@ -60,7 +127,7 @@ For production hosting (Vercel frontend, always-on Node backend, MongoDB Atlas, 
 | `AI_MAX_QUEUE` | No | Maximum queued provider requests; defaults to `100`. |
 | `AI_COMMENTARY_ENABLED` | No | Set `false` to keep AI for moderation, questions and summaries but use deterministic ball commentary; defaults to `true`. |
 | `AI_REQUESTS_PER_MINUTE` | No | Shared production cap matching the configured Groq account's requests-per-minute limit; `0` disables the cap. Defaults to `10`. |
-| `AI_DAILY_RESERVE` | No | When Groq reports this many or fewer requests left for the day, commentary and summaries stop calling the provider so moderation and questions keep working. Defaults to `30`. |
+| `AI_DAILY_RESERVE` | No | When Groq reports this many or fewer requests left for the day, commentary stops calling the provider. Summaries continue until half this number is left. The rest is kept for moderation and questions. Defaults to `30`; production uses `60`. Background work (commentary and summaries) is also limited to two thirds of `AI_REQUESTS_PER_MINUTE`, with one slot kept for summaries. |
 | `VAPID_PUBLIC_KEY` | For push notifications | Public Web Push application-server key. Generate a local pair with `npm run generate:vapid --workspace=server`; never commit the private key. |
 | `VAPID_PRIVATE_KEY` | For push notifications | Private Web Push key. The generator writes it only to the ignored `server/.env` file and does not print it. |
 | `VAPID_SUBJECT` | For push notifications | Contact URI (`mailto:` or `https://`) used by Web Push providers. Replace the generator's placeholder with an operator-controlled contact before production. |
@@ -389,7 +456,7 @@ Estimated continuous use: two instances with AI commentary for every ball ≈ 29
 
 The authenticated offline scorecard view and external browser push delivery were not verified in the browser; offline data sanitization, version ordering and retention are covered by automated tests. AI commentary remains quota-limited; deterministic fallback commentary is still used when the provider budget or output checks reject a response.
 
-## Phase 6 Part 3A: production readiness (not yet deployed)
+## Phase 6 Part 3A: production readiness (before deployment)
 
 Deployment settings, environment variables, runtime-mode and capacity guidance are in [DEPLOYMENT.md](DEPLOYMENT.md). Production hardening in this phase:
 
@@ -429,3 +496,39 @@ Verification on 24 December 2026, local machine (isolated MongoDB databases, moc
   - client: 8 passed
 - **Cost:** $0 so far (Railway trial credit used: $0.0013). Groq free capacity covers AI commentary for only some balls, so AI commentary for every delivery is **not** met without paid AI capacity.
 
+
+## Final verification (24 December 2026)
+
+**Fixes made in this pass**
+
+- **Innings summaries:** continuous commentary used every background AI slot, so production summaries always fell back. The AI budget now keeps one slot a minute and a share of the daily reserve for summaries, and production summaries now come from Groq. The client also hid every summary after the 30th; it now shows the newest.
+- **Intermittent test:** the 50-client load test failed whenever an innings ended inside its 12-second window. Its AI stub now answers the summary task.
+- **Railway:** the deploy settings are stored on the service, so `railway.json` was removed (see [DEPLOYMENT.md](DEPLOYMENT.md)).
+- **UI found in a deployed-site review:**
+  - light-theme contrast of delivery badges and amber text
+  - an inert "Ask the Match" header item
+  - a "Current over" label on a list of recent deliveries
+  - an overlapping dashboard label
+  - the admin Redis card in single-instance mode
+
+**Results**
+
+- **Tests:**
+  - Server: 186 passed and 3 skipped (the live Redis suite). Five back-to-back full runs found the one intermittent failure, now fixed; the load test then passed 3 of 3 repeats.
+  - Client: 10 of 10 passed.
+  - The production build passed.
+- **Deployed-site review:** landing, login, signup, dashboard, leaderboard, all nine match tabs and the admin page were checked at 390, 768 and 1366 px in both themes. Every view had no horizontal overflow, no unnamed controls, no unlabelled inputs, no images without alt text, no broken links and no console errors.
+- **Production data after 6 deploys:** 1,984 balls, contiguous, with no duplicate sequence numbers. Each ball has a journal entry. The median ball interval is 3.0 s, and the only gap over 6 s was 8.5 s, during a deploy.
+- **Security:**
+  - Unknown origins get 403 for both CORS and WebSocket upgrades.
+  - Admin routes return 401 without a valid token.
+  - Login is rate limited (30 per 15 minutes) and empty bodies are rejected with 400.
+  - HSTS, CSP, `nosniff` and `X-Frame-Options` are set, and HTTP redirects to HTTPS.
+  - No secrets were found in the built bundle, and `.env` files are ignored.
+  - `npm audit` reports 4 moderate advisories, in build-time `glob` and `minimatch` under `vite-plugin-pwa` and Workbox. They don't ship to the browser or the server. The fixes need major-version changes that `npm` can't apply safely, so they are accepted for now.
+
+**Limitations**
+
+- **AI quota:** Groq's free quota covers AI commentary for only part of each day. Other balls use labelled deterministic commentary.
+- **Scaling:** distributed Redis mode is verified locally with two instances, not in production.
+- **Voice input:** the controls and browser APIs were checked, but voice input needs a real microphone.

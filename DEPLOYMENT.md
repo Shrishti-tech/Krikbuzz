@@ -23,7 +23,7 @@ This guide covers deploying the frontend to Vercel and the backend to an always-
 - The deploy settings are stored on the Railway service itself (set through the Railway API, so no `railway.json` or config-as-code file is involved, and the 2027-01-01 `railway.json` cutoff does not affect this deployment):
   - start command `npm start`; build command `echo Backend has no build step`
   - health check `/api/health`, 120 s timeout
-  - restart policy `ALWAYS` (up to 10 retries)
+  - restart policy `ON_FAILURE`, up to 10 retries. The server exits with code 0 only after a graceful `SIGTERM` shutdown, which Railway sends itself. Crashes and startup failures exit non-zero, so they restart automatically. A deploy with `railway up` resets the policy to `ON_FAILURE`, even if it was set to `ALWAYS` through the API beforehand.
   - no deployment overlap, 10 s draining
   - no build step, because the frontend is deployed on Vercel
 - Backend variables were set with `railway variable set`, with secrets sent through `--stdin`:
