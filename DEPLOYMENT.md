@@ -20,10 +20,10 @@ This guide covers deploying the frontend to Vercel and the backend to an always-
 | Push | The existing VAPID key pair. `VAPID_SUBJECT` is the frontend URL. |
 
 **Configuration in use**
-- Railway reads [railway.json](railway.json):
-  - start command `npm start`
-  - health check `/api/health`
-  - restart policy `ALWAYS`
+- The deploy settings are stored on the Railway service itself (set through the Railway API, so no `railway.json` or config-as-code file is involved, and the 2027-01-01 `railway.json` cutoff does not affect this deployment):
+  - start command `npm start`; build command `echo Backend has no build step`
+  - health check `/api/health`, 120 s timeout
+  - restart policy `ALWAYS` (up to 10 retries)
   - no deployment overlap, 10 s draining
   - no build step, because the frontend is deployed on Vercel
 - Backend variables were set with `railway variable set`, with secrets sent through `--stdin`:
@@ -71,8 +71,8 @@ Run against the deployed URLs from outside both platforms, in headless Microsoft
 1. **Railway trial.** The workspace is on Railway's 30-day trial, created on 24 December 2026, with a $5 credit and no card. When the trial ends or the credit runs out, Railway stops the deployment. Before about 23 January 2027, choose the **Free** plan ($0, $5 a month of credit) or Hobby ($5 a month) in the Railway dashboard, then redeploy.
    - On Free, services sleep after 5–10 minutes with no outbound traffic. The simulator writes to MongoDB every 3 seconds, which Railway counts as outbound traffic, so it should stay awake. Free also limits a service to 0.5 GB of RAM.
 2. **GitHub auto-deploy for the backend (optional).** Railway can't see the repository until you install the Railway GitHub app with access to `Shrishti-tech/Krikbuzz` (https://github.com/apps/railway-app/installations/new). Then run `railway service source connect --repo Shrishti-tech/Krikbuzz --branch main --service backend`. Until then, redeploy the backend from a clean checkout with `railway up --ci --service backend`.
-3. **`railway.json` deprecation.** Railway reads `railway.json` only until 2027-01-01. Migrate with `railway config migrate --apply`, then `railway config migrate cutover`. Check that the restart policy and deployment-overlap settings survive the migration, because the migration preview omits them.
-4. **Groq quota.** The free quota (reported as 10 requests a minute and 100 a day) gives about 30–40 AI commentaries a day. After that, commentary and summaries use labelled fallbacks, and moderation and Ask the Match keep about 60 requests. If the daily quota runs out completely, chat returns 503 until it resets. Continuous AI commentary on every ball needs paid capacity (section 6), which is not enabled.
+3. **Railway configuration.** Done: the settings above now live on the service, and `railway.json` was removed from the repository. Change them in the service settings in the Railway dashboard. Even if two deployments ever overlapped, each ball is committed only when the stored sequence matches (`MATCH_STATE_CONFLICT` otherwise), and `{matchId, seq}` is a unique index, so a second simulator cannot write duplicate balls.
+4. **Groq quota.** The free quota (reported as 10 requests a minute and 100 a day) gives about 30–40 AI commentaries a day. Background work is limited to two thirds of each minute, with one slot kept for innings summaries. Commentary stops when 60 daily requests remain, summaries when 30 remain, and the rest are kept for moderation and Ask the Match. After that, commentary and summaries use labelled fallbacks. If the daily quota runs out completely, chat returns 503 until it resets. Continuous AI commentary on every ball needs paid capacity (section 6), which is not enabled.
 5. **Storage.** Atlas M0 (512 MB) grows by about 11 MB a day from ball history (section 4).
 6. **Region.** The backend runs in Amsterdam and the database in Frankfurt. Railway chooses the region on the free and trial plans.
 
