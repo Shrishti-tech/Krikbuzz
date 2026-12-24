@@ -28,5 +28,8 @@
   "devDependencies": {
     "jest": "^30.5.2",
     "supertest": "^7.0.0"
+  },
+  "engines": {
+    "node": "22.x"
   }
 }

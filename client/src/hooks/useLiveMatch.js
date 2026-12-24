@@ -1,16 +1,10 @@
 import { useEffect, useRef } from "react";
 import { useLiveMatchStore } from "../store/liveMatchStore";
 import { useAuthStore } from "../store/authStore";
+import { API_URL, toWebSocketUrl } from "../services/endpoints";
 
 function getWebSocketUrl(matchId) {
-  const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
-  const parsed = new URL(apiUrl);
-  parsed.protocol = parsed.protocol === "https:" ? "wss:" : "ws:";
-  parsed.pathname = "/ws";
-  parsed.search = "";
-  parsed.hash = "";
-  parsed.searchParams.set("matchId", matchId);
-  return parsed;
+  return toWebSocketUrl(API_URL, matchId);
 }
 
 export function useLiveMatch(matchId = "demo") {
@@ -27,7 +21,7 @@ export function useLiveMatch(matchId = "demo") {
 
     async function catchUp() {
       setConnectionState("Catching up");
-      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+      const apiUrl = API_URL;
       const state = useLiveMatchStore.getState();
       const since = state.matchId === matchId ? state.lastSeq : 0;
       const sinceEvent = state.matchId === matchId ? state.lastEventSeq : 0;
@@ -84,7 +78,7 @@ export function useLiveMatch(matchId = "demo") {
     // Re-reads prediction, leaderboard and chat state over REST. Runs before each
     // (re)connect and again once the socket is open, closing the gap between the two.
     async function recoverPhase4State(afterSeq = 0) {
-      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+      const apiUrl = API_URL;
       const base = `${apiUrl}/matches/${encodeURIComponent(matchId)}`;
       const token = useAuthStore.getState().token;
       const headers = token ? { Authorization: `Bearer ${token}` } : {};

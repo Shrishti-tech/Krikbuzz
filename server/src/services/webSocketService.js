@@ -4,10 +4,12 @@ const Match = require("../models/Match");
 const RealtimeEvent = require("../models/RealtimeEvent");
 
 class MatchWebSocketServer {
-  constructor(httpServer) {
+  constructor(httpServer, { allowedOrigins = null } = {}) {
     this.wss = new WebSocket.Server({ noServer: true });
     this.clients = new Set();
     this.httpServer = httpServer;
+    // null keeps the previous behaviour (any origin) for tests and tools.
+    this.allowedOrigins = allowedOrigins;
 
     httpServer.on("upgrade", (request, socket, head) => {
       const url = new URL(request.url, "http://localhost");
@@ -15,10 +17,21 @@ class MatchWebSocketServer {
         socket.destroy();
         return;
       }
+      if (!this.isOriginAllowed(request.headers.origin)) {
+        socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        return;
+      }
       this.wss.handleUpgrade(request, socket, head, (ws) => this.wss.emit("connection", ws, request));
     });
 
     this.wss.on("connection", (ws, request) => this.attachClient(ws, request));
+  }
+
+  // Browsers always send Origin on WebSocket upgrades; non-browser clients may omit it,
+  // matching the HTTP CORS policy, which also admits requests without an Origin.
+  isOriginAllowed(origin) {
+    if (!this.allowedOrigins || !origin) return true;
+    return this.allowedOrigins.includes("*") || this.allowedOrigins.includes(origin);
   }
 
   attachClient(ws, request) {

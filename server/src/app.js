@@ -13,12 +13,16 @@ function createApp() {
   const app = express();
   const env = getEnv();
 
+  // Behind a hosting proxy req.ip would otherwise be the proxy address for every user.
+  app.set("trust proxy", env.TRUST_PROXY);
   app.use(helmet());
-  const origins = env.CLIENT_ORIGIN.split(",").map((origin) => origin.trim()).filter(Boolean);
+  const origins = env.allowedOrigins;
   app.use(cors({
     origin(origin, callback) {
       if (!origin || origins.includes("*") || origins.includes(origin)) return callback(null, true);
-      return callback(new Error("Origin is not allowed"));
+      const error = new Error("Origin is not allowed");
+      error.status = 403;
+      return callback(error);
     }
   }));
   app.use(express.json({ limit: "10kb" }));

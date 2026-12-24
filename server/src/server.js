@@ -1,5 +1,22 @@
 const { randomUUID } = require("crypto");
 const { getEnv } = require("./config/env");
+
+function failStartup(error) {
+  // Mask any credentials that a connection error message might echo back.
+  const detail = String(error.message || "").replace(/\/\/[^\s@/]*@/g, "//***@").slice(0, 300);
+  console.error("Server startup failed:", error.name || "Error", error.code || "CHECK_CONFIGURATION", detail);
+  // Open database or Redis handles would otherwise keep a failed process alive.
+  process.exit(1);
+}
+
+// Validate configuration before loading services: some read it at module load,
+// and an invalid value must end in a clear one-line message, not a stack trace.
+try {
+  getEnv();
+} catch (error) {
+  failStartup(error);
+}
+
 const { connectDatabase } = require("./config/db");
 const { createApp } = require("./app");
 const http = require("http");
@@ -51,7 +68,7 @@ async function start() {
   const app = createApp();
   await initializeDemoMatch();
   const server = http.createServer(app);
-  const webSocketServer = new MatchWebSocketServer(server);
+  const webSocketServer = new MatchWebSocketServer(server, { allowedOrigins: env.allowedOrigins });
   await InningsSummary.init();
   await require("./models/RealtimeEvent").init();
   await PushSubscription.init();
@@ -91,8 +108,12 @@ async function start() {
   app.locals.simulatorLeadership = leadership;
   await predictionService.recoverUnsettledPredictions();
   await simulator.start();
+  if (env.NODE_ENV === "production") {
+    if (!aiService.isConfigured()) console.warn("Production warning: GROQ_API_KEY is not set; AI features will use labelled fallbacks.");
+    if (!pushService.config().enabled) console.warn("Production warning: VAPID keys are not set; wicket push notifications are disabled.");
+  }
   server.listen(env.PORT, () => {
-    console.log(`Krikbuzz API listening on port ${env.PORT}`);
+    console.log(`Krikbuzz API listening on port ${env.PORT} (${env.NODE_ENV})`);
     console.log([
       `instance=${instanceId}`,
       "mongodb=connected",
@@ -109,20 +130,26 @@ async function start() {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`${signal} received, shutting down gracefully`);
-    webSocketServer.close();
-    await simulator.stop();
-    pushService.stop();
-    await redisService?.close();
-    server.close(() => process.exit(0));
+    // Hosting platforms send SIGTERM before a hard kill; never hang past this.
+    setTimeout(() => process.exit(1), 10000).unref();
+    try {
+      webSocketServer.close();
+      await simulator.stop();
+      pushService.stop();
+      await redisService?.close();
+      await new Promise((resolve) => {
+        server.close(resolve);
+        server.closeIdleConnections?.();
+      });
+      await require("mongoose").disconnect();
+      process.exit(0);
+    } catch (error) {
+      console.error("Graceful shutdown failed:", error.code || error.name || "ERROR");
+      process.exit(1);
+    }
   };
   process.once("SIGINT", () => shutdown("SIGINT"));
   process.once("SIGTERM", () => shutdown("SIGTERM"));
 }
 
-start().catch((error) => {
-  // Mask any credentials that a connection error message might echo back.
-  const detail = String(error.message || "").replace(/\/\/[^\s@/]*@/g, "//***@").slice(0, 200);
-  console.error("Server startup failed:", error.name || "Error", error.code || "CHECK_CONFIGURATION", detail);
-  // Open database or Redis handles would otherwise keep a failed process alive.
-  process.exit(1);
-});
+start().catch(failStartup);

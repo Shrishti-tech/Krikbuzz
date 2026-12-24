@@ -3,7 +3,34 @@ const { z } = require("zod");
 
 dotenv.config({ path: process.env.ENV_FILE || undefined });
 
+const JWT_SECRET_PLACEHOLDER = "replace-with-a-long-random-secret-at-least-32-characters";
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+function parseOrigins(value) {
+  return String(value || "").split(",").map((origin) => origin.trim()).filter(Boolean);
+}
+
+// An allowed origin is scheme + host (+ port) exactly as a browser sends it, with no path.
+function originProblem(origin, production) {
+  if (origin === "*") return production ? "'*' is not allowed in production" : null;
+  let parsed;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return `'${origin}' is not a valid origin`;
+  }
+  if (parsed.origin !== origin) return `'${origin}' must be only scheme://host[:port] with no path or trailing slash`;
+  if (production && parsed.protocol !== "https:" && !LOCAL_HOSTS.has(parsed.hostname)) {
+    return `'${origin}' must use https:// in production`;
+  }
+  return null;
+}
+
 const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  // Number of reverse-proxy hops in front of the API (hosting platforms add one).
+  // Unset: 1 in production, 0 otherwise. Required for correct per-client IP rate limits.
+  TRUST_PROXY: z.coerce.number().int().min(0).max(10).optional(),
   PORT: z.coerce.number().int().positive().default(5000),
   CLIENT_ORIGIN: z.string().min(1).default("http://localhost:5173"),
   MONGODB_URI: z.string().min(1, "MONGODB_URI is required"),
@@ -46,6 +73,17 @@ const envSchema = z.object({
   INSTANCE_ID: z.string().trim().regex(/^[A-Za-z0-9_.-]{0,64}$/, "INSTANCE_ID may contain only letters, digits, '.', '_' and '-'").default(""),
   SIMULATOR_LEASE_MS: z.coerce.number().int().min(3000).max(120000).default(10000),
   SIMULATOR_LEADER_POLL_MS: z.coerce.number().int().min(250).max(60000).default(3000)
+}).superRefine((env, context) => {
+  const production = env.NODE_ENV === "production";
+  const origins = parseOrigins(env.CLIENT_ORIGIN);
+  if (!origins.length) context.addIssue({ code: "custom", path: ["CLIENT_ORIGIN"], message: "at least one origin is required" });
+  for (const origin of origins) {
+    const problem = originProblem(origin, production);
+    if (problem) context.addIssue({ code: "custom", path: ["CLIENT_ORIGIN"], message: problem });
+  }
+  if (production && env.JWT_SECRET === JWT_SECRET_PLACEHOLDER) {
+    context.addIssue({ code: "custom", path: ["JWT_SECRET"], message: "replace the example value with a long random secret" });
+  }
 }).refine((env) => env.SIMULATOR_LEADER_POLL_MS * 2 < env.SIMULATOR_LEASE_MS, {
   message: "SIMULATOR_LEADER_POLL_MS must be less than half of SIMULATOR_LEASE_MS so the lease is renewed before it expires",
   path: ["SIMULATOR_LEADER_POLL_MS"]
@@ -63,7 +101,10 @@ function getEnv() {
     const details = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
     throw new Error(`Invalid environment configuration: ${details}`);
   }
-  return parsed.data;
+  const env = parsed.data;
+  env.TRUST_PROXY = env.TRUST_PROXY ?? (env.NODE_ENV === "production" ? 1 : 0);
+  env.allowedOrigins = parseOrigins(env.CLIENT_ORIGIN);
+  return env;
 }
 
-module.exports = { getEnv };
+module.exports = { getEnv, parseOrigins };

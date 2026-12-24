@@ -14,7 +14,9 @@ function errorHandler(error, req, res, next) {
     });
   }
   if (error.code === 11000) {
-    return res.status(409).json({ message: error.message || "This record already exists." });
+    // Raw MongoDB duplicate-key messages name collections, indexes and values.
+    const message = Number.isInteger(error.status) && error.message ? error.message : "This record already exists.";
+    return res.status(409).json({ message });
   }
 
   const status = Number.isInteger(error.status) ? error.status : 500;

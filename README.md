@@ -4,14 +4,14 @@ Krikbuzz Live is a production-oriented MERN cricket match centre. It includes JW
 
 ## Requirements
 
-- Node.js 20.19 or newer
+- Node.js 22.x (pinned in `engines`)
 - npm
 - MongoDB Atlas connection string (or a local MongoDB instance)
 - A TLS Redis endpoint (`rediss://`) with Lua scripting and Pub/Sub, for example Upstash Redis (verified with Upstash, Redis 8.4)
 
 ## Setup
 
-1. Copy `.env.example` to `server/.env` and set `MONGODB_URI`, a `rediss://` `REDIS_URL` (see [Upstash Redis setup](#upstash-redis-setup)), and a unique `JWT_SECRET` of at least 32 characters.
+1. Copy `.env.example` (or `server/.env.example`) to `server/.env` and set `MONGODB_URI`, a `rediss://` `REDIS_URL` (see [Upstash Redis setup](#upstash-redis-setup)), and a unique `JWT_SECRET` of at least 32 characters. Optionally copy `client/.env.example` to `client/.env`.
 2. Install dependencies from the repository root:
 
    ```sh
@@ -24,14 +24,18 @@ Krikbuzz Live is a production-oriented MERN cricket match centre. It includes JW
    npm run dev
    ```
 
-Vite runs at `http://localhost:5173` and the API runs at `http://localhost:5000`. The client API URL can be overridden with `VITE_API_URL` (default: `http://localhost:5000/api`).
+Vite runs at `http://localhost:5173` and the API runs at `http://localhost:5000`. The client API URL can be overridden with `VITE_API_URL` (local default: `http://localhost:5000/api`; the WebSocket URL is derived from it).
+
+For production hosting (Vercel frontend, always-on Node backend, MongoDB Atlas, Upstash, Groq, VAPID), see [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Environment
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `PORT` | No | API port; defaults to `5000` |
-| `CLIENT_ORIGIN` | No | Allowed browser origin; defaults to `http://localhost:5173` |
+| `NODE_ENV` | No | `development` (default), `test` or `production`. Production rejects `*` and non-HTTPS origins in `CLIENT_ORIGIN`, rejects the example `JWT_SECRET`, trusts one proxy hop by default and logs warnings when Groq or VAPID keys are missing. |
+| `PORT` | No | API port; defaults to `5000`. Hosting platforms inject it. |
+| `TRUST_PROXY` | No | Reverse-proxy hops in front of the API (0–10). Defaults to `1` in production and `0` otherwise, so IP-based rate limits see the real client address behind a hosting proxy. |
+| `CLIENT_ORIGIN` | No | Comma-separated allowed browser origins (`scheme://host[:port]`, no path or trailing slash) for CORS and WebSocket upgrades; defaults to `http://localhost:5173` |
 | `MONGODB_URI` | Yes | MongoDB connection string |
 | `REDIS_URL` | Yes to start the server | Redis URL using TLS (`rediss://`). The URL is never returned by status endpoints or logged. |
 | `RUNTIME_MODE` | No | `distributed` (default) requires Redis; `single-instance` explicitly disables Redis coordination and uses process-local rate limits, locks and AI admission. It must not be used for multiple API instances. |
@@ -58,6 +62,7 @@ Vite runs at `http://localhost:5173` and the API runs at `http://localhost:5000`
 | `SEED_ADMIN_NAME` | For admin seeding | Admin display name |
 | `SEED_ADMIN_EMAIL` | For admin seeding | Admin email |
 | `SEED_ADMIN_PASSWORD` | For admin seeding | Admin password; minimum 12 characters |
+| `VITE_API_URL` | Frontend build (required on Vercel) | Set in `client/.env` or the Vercel project. Backend base URL including `/api`; `https://<host>/api` gives `wss://<host>/ws`. Vercel builds fail without it, and production builds reject non-HTTPS values other than localhost. |
 
 Never commit `.env` files. Public signup creates fan accounts only. To create an admin explicitly, set the three `SEED_ADMIN_*` values and run `npm run seed:admin --workspace=server`; the seed command refuses to overwrite an existing account.
 
@@ -358,7 +363,7 @@ Estimated continuous use: two instances with AI commentary for every ball ≈ 29
 - The current Groq plan (10 requests per minute and 100 per day per model) cannot provide AI commentary for every delivery (20 a minute); most balls use the deterministic fallback, and once the daily quota is exhausted configured AI moderation fails closed, so chat posts return 503 until quota is available. The distributed tests therefore use a mock provider.
 - The AI queue and its metrics remain per process; only admission is shared.
 - The admin operations page reports metrics for only the serving process; cross-instance aggregation is not implemented.
-- Crash failover was tested with `SIGKILL`; on Windows, `SIGTERM` to a child process also terminates it without running the graceful shutdown handler.
+- Crash failover was tested with `SIGKILL`. On Windows a real `SIGTERM` cannot be delivered to a child process, so the graceful shutdown handler was verified by emitting `SIGTERM` inside the process (Phase 6 Part 3A): it closes WebSockets, releases the simulator lease, closes Redis, HTTP and MongoDB, and exits with code 0; a 10-second timer forces exit if anything hangs.
 - The free Upstash plan does not support continuous operation (see above), and these measurements are from one machine; they do not establish capacity beyond two instances and 50 clients.
 
 ## Phase 6 Part 2: installable PWA and fan utilities
@@ -378,3 +383,29 @@ Estimated continuous use: two instances with AI commentary for every ball ≈ 29
 - Browser smoke against the local production preview: service worker controlled the page, manifest returned HTTP 200, 24 cached requests contained no `/api/` responses, and an offline direct navigation loaded the app shell before the protected route redirected to the cached login screen. Landing and login pages had no horizontal overflow at 390, 768 and 1366 px.
 
 The authenticated offline scorecard view and external browser push delivery were not verified in the browser; offline data sanitization, version ordering and retention are covered by automated tests. AI commentary remains quota-limited; deterministic fallback commentary is still used when the provider budget or output checks reject a response.
+
+## Phase 6 Part 3A: production readiness (not yet deployed)
+
+Deployment settings, environment variables, runtime-mode and capacity guidance are in [DEPLOYMENT.md](DEPLOYMENT.md). Production hardening in this phase:
+
+- **Startup validation:** configuration is validated before any service loads, so an invalid value ends in one sanitized line and exit code 1, not a stack trace. With `NODE_ENV=production`, `CLIENT_ORIGIN` must list exact `https://` origins (`*` is rejected), and the example `JWT_SECRET` is refused.
+- **Origins:** CORS rejections now return `403` (previously `500`), and WebSocket upgrades from a foreign `Origin` are refused with `403`.
+- **Proxy IPs:** Express trusts one proxy hop in production (`TRUST_PROXY`), so per-IP rate limits see real clients behind a hosting proxy.
+- **Error messages:** raw MongoDB duplicate-key messages are no longer sent to clients.
+- **Graceful shutdown:** waits for keep-alive connections, disconnects MongoDB and forces exit after 10 s.
+- **Frontend URLs:** API and WebSocket URLs come from one module (`client/src/services/endpoints.js`). Production bundles contain no localhost URL, and Vercel builds fail without an HTTPS `VITE_API_URL`.
+- **Hosting files:** `client/vercel.json` holds the SPA rewrites and cache headers. A root `npm start` script was added, Node `22.x` is pinned, and the `.env.example` templates for client and server are complete.
+
+Verification on 24 December 2026, local machine (isolated MongoDB databases, mock Groq, real VAPID configuration, real Upstash for the distributed check):
+
+- **Production smoke test: 23/23 checks passed.** The backend was started with `NODE_ENV=production npm start`. The checks were:
+  - Configuration failures: a wildcard origin, distributed mode without Redis, and an unreachable MongoDB each failed cleanly, with no credentials in the output.
+  - Admin seeding, health, CORS (allowed and 403), signup, login and `/me`, and admin authorization (401, 403 and 200).
+  - Push configuration. A WebSocket from the frontend origin got contiguous balls; a foreign origin got 403.
+  - A hard restart resumed at the next sequence, contiguous in the database.
+  - The manifest, icons and service worker were served, and the service worker activated.
+  - Browser direct navigation to all 7 routes, login, a live match centre, and the admin page shown to admins only. There were no page errors and no insecure requests.
+  - A distributed-mode production start acquired Upstash TLS leadership.
+- **Graceful shutdown:** `SIGTERM` was emitted in-process, because Windows cannot deliver it. Both modes exited with code 0, in 33 ms (single-instance) and 122 ms (distributed). The WebSocket closed with code 1001, and the distributed lease was released.
+- **Tests:** `npm test` (server) ran 16 suites with 1 skipped: 182 tests passed and 3 were skipped (the live Redis suite). The client `npm test` passed 6 of 6. The production build passed, with 27 precache entries.
+
