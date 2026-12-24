@@ -9,6 +9,8 @@ const router = express.Router();
 const subscriptionSchema = z.object({
   subscription: z.object({
     endpoint: z.string().url().max(2048),
+    // PushSubscription.toJSON() includes expirationTime (usually null) in all major browsers.
+    expirationTime: z.number().int().nonnegative().nullable().optional(),
     keys: z.object({
       p256dh: z.string().min(40).max(200),
       auth: z.string().min(16).max(100)
