@@ -75,19 +75,38 @@ describe("Phase 5 AI request controls", () => {
   }
 
   test("skips background work once it would use the per-minute share kept for users", async () => {
+    // 3 RPM: background work may use 2 per minute, commentary only 1 so summaries are not starved.
     const service = budgetService();
     await service.completeJson("commentary", { system: "s", user: "{}" });
-    await service.completeJson("commentary", { system: "s", user: "{}" });
     await expect(service.completeJson("commentary", { system: "s", user: "{}" })).rejects.toMatchObject({ code: "AI_BUDGET" });
+    await service.completeJson("summary", { system: "s", user: "{}" });
+    await expect(service.completeJson("summary", { system: "s", user: "{}" })).rejects.toMatchObject({ code: "AI_BUDGET" });
     await expect(service.completeJson("moderation", { system: "s", user: "{}" })).resolves.toEqual({ ok: true });
     expect(service.fetch).toHaveBeenCalledTimes(3);
-    expect(service.status()).toMatchObject({ requests: 3, skipped: 1, requestsLastMinute: 3 });
+    expect(service.status()).toMatchObject({ requests: 3, skipped: 2, requestsLastMinute: 3 });
+  });
+
+  test("continuous commentary leaves a per-minute slot for innings summaries", async () => {
+    const service = budgetService({ AI_REQUESTS_PER_MINUTE: 10 });
+    const results = [];
+    for (let i = 0; i < 8; i += 1) {
+      results.push(await service.completeJson("commentary", { system: "s", user: "{}" }).then(() => "ok", (e) => e.code));
+    }
+    expect(results.filter((r) => r === "ok")).toHaveLength(5);
+    await expect(service.completeJson("summary", { system: "s", user: "{}" })).resolves.toEqual({ ok: true });
+    await expect(service.completeJson("ask", { system: "s", user: "{}" })).resolves.toEqual({ ok: true });
   });
 
   test("keeps the provider's remaining daily requests for moderation and questions", async () => {
-    const response = { ...providerResponse(), headers: new Map([["x-ratelimit-remaining-requests", "5"]]) };
-    const service = budgetService({ AI_REQUESTS_PER_MINUTE: 0 }, jest.fn(() => Promise.resolve(response)));
+    // Reserve 10: commentary stops at 10 left, summaries at 5, moderation and questions continue.
+    const remaining = (value) => ({ ...providerResponse(), headers: new Map([["x-ratelimit-remaining-requests", String(value)]]) });
+    const fetch = jest.fn(() => Promise.resolve(remaining(8)));
+    const service = budgetService({ AI_REQUESTS_PER_MINUTE: 0, AI_DAILY_RESERVE: 10 }, fetch);
     await service.completeJson("ask", { system: "s", user: "{}" });
+    await expect(service.completeJson("commentary", { system: "s", user: "{}" })).rejects.toMatchObject({ code: "AI_BUDGET" });
+    await expect(service.completeJson("summary", { system: "s", user: "{}" })).resolves.toEqual({ ok: true });
+    fetch.mockImplementation(() => Promise.resolve(remaining(5)));
+    await service.completeJson("moderation", { system: "s", user: "{}" });
     await expect(service.completeJson("summary", { system: "s", user: "{}" })).rejects.toMatchObject({ code: "AI_BUDGET" });
     await expect(service.completeJson("moderation", { system: "s", user: "{}" })).resolves.toEqual({ ok: true });
     expect(service.status().providerDailyRequestsRemaining).toBe(5);

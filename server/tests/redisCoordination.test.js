@@ -47,4 +47,17 @@ describe("Redis coordination primitives", () => {
       status: 503
     });
   });
+
+  test("shared admission passes the same per-task background budget as one process", async () => {
+    const client = { eval: jest.fn().mockResolvedValue([1, 0, "ok"]) };
+    const coordinator = new RedisAiCoordinator(client, { rpm: 10, dailyReserve: 60, maxConcurrency: 6 });
+    const argsFor = async (task) => {
+      await coordinator.acquire(task, "model");
+      const [, , , backgroundLimit, floor] = client.eval.mock.calls.at(-1)[1].arguments;
+      return [backgroundLimit, floor];
+    };
+    expect(await argsFor("commentary")).toEqual(["5", "60"]);
+    expect(await argsFor("summary")).toEqual(["6", "30"]);
+    expect(await argsFor("moderation")).toEqual(["-1", "60"]);
+  });
 });

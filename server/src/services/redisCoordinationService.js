@@ -1,4 +1,5 @@
 const { randomUUID, createHash } = require("crypto");
+const { backgroundBudget } = require("./aiBudget");
 
 const RENEW_SCRIPT = `
 if redis.call("GET", KEYS[1]) == ARGV[1] then
@@ -234,7 +235,11 @@ class RedisAiCoordinator {
   async acquire(task, model) {
     const token = randomUUID();
     const keys = this.getKeys(model);
-    const backgroundLimit = this.rpm ? Math.floor((this.rpm * 2) / 3) : -1;
+    // Same per-task background budget as the single-process admission check.
+    const budget = (task === "commentary" || task === "summary")
+      ? backgroundBudget(task, this.rpm, this.dailyReserve)
+      : { perMinute: Infinity, dailyFloor: this.dailyReserve };
+    const backgroundLimit = Number.isFinite(budget.perMinute) ? budget.perMinute : -1;
     let result;
     try {
       result = await this.client.eval(AI_ADMISSION_SCRIPT, {
@@ -244,7 +249,7 @@ class RedisAiCoordinator {
           "60000",
           String(this.rpm),
           String(backgroundLimit),
-          String(this.dailyReserve),
+          String(budget.dailyFloor),
           task,
           token,
           String(this.maxConcurrency),

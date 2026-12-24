@@ -5,6 +5,8 @@ const PRIORITY = { moderation: 0, ask: 1, summary: 2, commentary: 3 };
 // and fan questions are user-facing. Background work is skipped rather than queued whenever it
 // would compete with user-facing requests for the provider's request budget.
 const BACKGROUND_TASKS = new Set(["commentary", "summary"]);
+const { backgroundBudget } = require("./aiBudget");
+
 const MINUTE_MS = 60_000;
 
 function budgetError(code, message, retryAfterSeconds) {
@@ -85,14 +87,13 @@ class AiService {
         ? budgetError("AI_RATE_LIMITED", "AI per-minute request budget is exhausted.", Math.ceil(waitMs / 1000))
         : null;
     }
-    const reserve = Number(this.env.AI_DAILY_RESERVE) || 0;
-    if (this.dailyRemaining !== null && this.dailyRemaining <= reserve) {
+    const budget = backgroundBudget(task, rpm, this.env.AI_DAILY_RESERVE);
+    if (this.dailyRemaining !== null && this.dailyRemaining <= budget.dailyFloor) {
       return budgetError("AI_BUDGET", "AI daily request budget is reserved for moderation and questions.");
     }
     // Leave a third of each minute's budget for moderation and questions.
-    const backgroundLimit = rpm ? Math.max(1, Math.floor((rpm * 2) / 3)) : Infinity;
     const used = this.recentRequestCount() + this.active + (queued ? this.queue.length : 0);
-    if (used >= backgroundLimit) return budgetError("AI_BUDGET", "AI per-minute budget is reserved for moderation and questions.");
+    if (used >= budget.perMinute) return budgetError("AI_BUDGET", "AI per-minute budget is reserved for moderation and questions.");
     return null;
   }
 

@@ -33,7 +33,13 @@ const RUN_MS = 12_000;
 const INTERVAL_MS = 250;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 jest.spyOn(aiService, "isConfigured").mockReturnValue(true);
-const aiModerationMock = jest.spyOn(aiService, "completeJson").mockImplementation(async (task) => {
+const aiModerationMock = jest.spyOn(aiService, "completeJson").mockImplementation(async (task, request) => {
+  // An innings can end inside the 12 s window depending on the simulated deliveries; answer its
+  // summary with a grounded, number-free stub so it is not reported as an AI fallback error.
+  if (task === "summary") {
+    const ids = Object.keys(JSON.parse(request.user)).slice(0, 3);
+    return { summary: "The innings is complete.", highlights: ids.map((factId) => ({ text: "Key moment of the innings.", factId })) };
+  }
   if (task !== "moderation") throw new Error(`Unexpected AI load-test task: ${task}`);
   return { allowed: true, reason: null };
 });
