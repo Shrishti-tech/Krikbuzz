@@ -2,6 +2,11 @@
 
 Krikbuzz Live is a production-oriented MERN cricket match centre. It includes JWT authentication, role-based admin controls, an always-live simulated T20 match, persistent deliveries, WebSocket replay, scorecards, commentary, analytics, and a responsive match-centre UI.
 
+**Live:** https://krikbuzz-live-chi-gilt.vercel.app
+
+- API health: https://backend-production-1b918b30.up.railway.app/api/health
+- Hosting: Vercel (frontend), Railway (backend, single-instance mode) and MongoDB Atlas (database). See [DEPLOYMENT.md](DEPLOYMENT.md#0-live-production-deployment-24-december-2026) for the deployment record, verification results and limitations.
+
 ## Requirements
 
 - Node.js 22.x (pinned in `engines`)
@@ -408,4 +413,19 @@ Verification on 24 December 2026, local machine (isolated MongoDB databases, moc
   - A distributed-mode production start acquired Upstash TLS leadership.
 - **Graceful shutdown:** `SIGTERM` was emitted in-process, because Windows cannot deliver it. Both modes exited with code 0, in 33 ms (single-instance) and 122 ms (distributed). The WebSocket closed with code 1001, and the distributed lease was released.
 - **Tests:** `npm test` (server) ran 16 suites with 1 skipped: 182 tests passed and 3 were skipped (the live Redis suite). The client `npm test` passed 6 of 6. The production build passed, with 27 precache entries.
+
+## Phase 6 Part 3B: production deployment (24 December 2026)
+
+- **Frontend:** https://krikbuzz-live-chi-gilt.vercel.app on Vercel, deployed automatically from GitHub `main`.
+- **Backend:** https://backend-production-1b918b30.up.railway.app on Railway, in Amsterdam, in `single-instance` mode with no Redis. It does not demonstrate live multi-instance scaling; distributed mode is unchanged and documented.
+- **Database:** MongoDB Atlas M0 in Frankfurt, with a least-privilege database user.
+- **Live verification:** every feature was checked against the deployed URLs: authentication, routes, live WSS scoreboard, reconnection, nine tabs, predictions, Groq-moderated chat, Ask the Match, Groq AI commentary with labelled fallbacks, innings summaries, PWA, offline scorecard, a real wicket push notification, voice controls and the admin dashboard. Details are in [DEPLOYMENT.md](DEPLOYMENT.md#0-live-production-deployment-24-december-2026).
+- **Bugs fixed during deployment:**
+  - Sessions were lost on network errors.
+  - Browser push subscriptions were rejected because of `expirationTime`.
+  - Edge (WNS) push endpoints were not allowed.
+- **Tests:**
+  - server: 184 passed and 3 skipped (the live Redis suite)
+  - client: 8 passed
+- **Cost:** $0 so far (Railway trial credit used: $0.0013). Groq free capacity covers AI commentary for only some balls, so AI commentary for every delivery is **not** met without paid AI capacity.
 

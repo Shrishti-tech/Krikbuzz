@@ -6,6 +6,76 @@ This guide covers deploying the frontend to Vercel and the backend to an always-
 - Branch: `main`
 - Node.js: `22.x` (pinned in `engines` in `package.json`, `client/package.json` and `server/package.json`)
 
+## 0. Live production deployment (24 December 2026)
+
+| | |
+| --- | --- |
+| Frontend | https://krikbuzz-live-chi-gilt.vercel.app (Vercel Hobby, project `krikbuzz-live`, root `client`, connected to GitHub `main`, so every push deploys) |
+| Backend | https://backend-production-1b918b30.up.railway.app (Railway project `krikbuzz-live`, service `backend`, region Amsterdam `ams`, 1 replica) |
+| Health | https://backend-production-1b918b30.up.railway.app/api/health returns `{"status":"ok"}` |
+| WebSocket | `wss://backend-production-1b918b30.up.railway.app/ws?matchId=demo&since=0` (accepts only the frontend origin) |
+| Database | MongoDB Atlas M0, project `Krikbuzz Live`, cluster `krikbuzz-live` (AWS Frankfurt `EU_CENTRAL_1`), database `krikbuzz`. The user `krikbuzz-app` has `readWrite@krikbuzz` only. Network access `0.0.0.0/0`, because Railway's free and trial plans have no static outbound IP. |
+| Runtime | `RUNTIME_MODE=single-instance` (no Redis). This deployment does **not** demonstrate live multi-instance scaling; the distributed Redis mode is unchanged in the code (section 5). |
+| AI | Groq free tier, `openai/gpt-oss-120b`. `AI_REQUESTS_PER_MINUTE=10`, `AI_DAILY_RESERVE=60` |
+| Push | The existing VAPID key pair. `VAPID_SUBJECT` is the frontend URL. |
+
+**Configuration in use**
+- Railway reads [railway.json](railway.json):
+  - start command `npm start`
+  - health check `/api/health`
+  - restart policy `ALWAYS`
+  - no deployment overlap, 10 s draining
+  - no build step, because the frontend is deployed on Vercel
+- Backend variables were set with `railway variable set`, with secrets sent through `--stdin`:
+  - `NODE_ENV`, `CLIENT_ORIGIN`, `RUNTIME_MODE`, `MONGODB_URI`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `INSTANCE_ID`
+  - `AI_*`, `GROQ_API_KEY`, `GROQ_MODEL`
+  - `VAPID_*`
+- The frontend's only variable is `VITE_API_URL=https://backend-production-1b918b30.up.railway.app/api`.
+- The production admin was seeded with `railway run --service backend -- npm run seed:admin --workspace=server`. Its credentials are kept privately by the operator, not in this repository.
+
+**Live verification (24 December 2026)**
+
+Run against the deployed URLs from outside both platforms, in headless Microsoft Edge, with a QA fan account that was deleted afterwards. The results:
+
+| Area | Result |
+| --- | --- |
+| Health, HTTPS | 200 `{"status":"ok"}` with a valid certificate. Plain HTTP redirects to HTTPS with a 301. |
+| Routes | Direct navigation to `/`, `/login`, `/signup`, `/dashboard`, `/leaderboard`, `/matches/demo` and `/admin` all return 200. A missing asset returns 404. `sw.js` is served `no-store`. |
+| Authentication | Signup and login through the live frontend; `/admin` works for the seeded admin; a fan is redirected to `/dashboard` |
+| WebSocket | The browser connected to `wss://…/ws`. The score advanced about every 3 s and the sequence stayed contiguous. A foreign `Origin` got 403. |
+| Reconnection | Offline, then online: the client caught up to the server sequence (476 vs 476) with no gaps |
+| Match centre | All nine tabs render |
+| Predictions | Submitted in the UI and stored |
+| Chat | A benign message was approved by Groq moderation and stored (`moderationProvider=groq`). A threatening message was rejected with 422 and never stored. |
+| Ask the Match | Answered and labelled "AI answer · grounded in match data" |
+| AI commentary | 30 balls came from Groq (`groq/ready`); the rest are labelled deterministic fallbacks once the budget reserve is reached |
+| Innings summaries | Generated. The latest is a labelled deterministic fallback, because the daily Groq budget had dropped below the reserve. |
+| PWA | Manifest served; service worker active over HTTPS |
+| Offline scorecard | After going offline and reloading, the shell loads from the service worker and shows the saved scorecard, labelled "Last updated" |
+| Wicket push | Subscribed in Edge (Windows push service). A real wicket (ball 413) was accepted by the push service and shown by the service worker as "Wicket at Krikbuzz Live". |
+| Voice | Voice input and Read aloud buttons are present, and the browser speech APIs are available. This is a UI-level check; no microphone was used. |
+| Security | No page errors and no `http:` or `ws:` requests. No stack traces in responses. |
+
+**Production issues found and fixed during deployment**
+- **Sessions ended on network errors.** The session check at startup logged fans out on any failure, so a reload while offline or during a redeploy ended the session and hid the offline scorecard. Only 401 or 403 now end a session.
+- **Push from real browsers was rejected.** The server schema refused `PushSubscription.toJSON()`, because browsers include `expirationTime`. So no real browser could enable push.
+- **Edge push endpoints were not allowed.** Edge on Windows uses `*.notify.windows.com`, which was missing from the push endpoint allow-list.
+- **The Vercel CLI broke `.gitignore`.** It appended `.env*`, which would have ignored the `.env.example` templates. The rule was removed.
+
+**Measured resource use and cost**
+- **Railway (first hour):** CPU averaged 0.02 vCPU. The Node process used about 140 MB of memory (RSS), peaking at 494 MB during deploys, when old and new containers briefly overlap. Network traffic was well under 2 MB.
+- **Estimated Railway usage:** $2–3 a month, using Railway's rates of $10 per GB of memory a month and $20 per vCPU a month. That is within the $5 monthly credit.
+- **Actual spend so far:** $0. Railway trial credit used: $0.0013. Vercel Hobby, Atlas M0 and Groq free cost $0. Redis is not used.
+
+**Operator actions and limits**
+1. **Railway trial.** The workspace is on Railway's 30-day trial, created on 24 December 2026, with a $5 credit and no card. When the trial ends or the credit runs out, Railway stops the deployment. Before about 23 January 2027, choose the **Free** plan ($0, $5 a month of credit) or Hobby ($5 a month) in the Railway dashboard, then redeploy.
+   - On Free, services sleep after 5–10 minutes with no outbound traffic. The simulator writes to MongoDB every 3 seconds, which Railway counts as outbound traffic, so it should stay awake. Free also limits a service to 0.5 GB of RAM.
+2. **GitHub auto-deploy for the backend (optional).** Railway can't see the repository until you install the Railway GitHub app with access to `Shrishti-tech/Krikbuzz` (https://github.com/apps/railway-app/installations/new). Then run `railway service source connect --repo Shrishti-tech/Krikbuzz --branch main --service backend`. Until then, redeploy the backend from a clean checkout with `railway up --ci --service backend`.
+3. **`railway.json` deprecation.** Railway reads `railway.json` only until 2027-01-01. Migrate with `railway config migrate --apply`, then `railway config migrate cutover`. Check that the restart policy and deployment-overlap settings survive the migration, because the migration preview omits them.
+4. **Groq quota.** The free quota (reported as 10 requests a minute and 100 a day) gives about 30–40 AI commentaries a day. After that, commentary and summaries use labelled fallbacks, and moderation and Ask the Match keep about 60 requests. If the daily quota runs out completely, chat returns 503 until it resets. Continuous AI commentary on every ball needs paid capacity (section 6), which is not enabled.
+5. **Storage.** Atlas M0 (512 MB) grows by about 11 MB a day from ball history (section 4).
+6. **Region.** The backend runs in Amsterdam and the database in Frankfurt. Railway chooses the region on the free and trial plans.
+
 ## 1. Architecture
 
 ```
