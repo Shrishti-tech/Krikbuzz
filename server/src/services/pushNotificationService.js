@@ -220,7 +220,9 @@ function isAllowedPushEndpoint(value) {
       host.endsWith(".fcm.googleapis.com") ||
       host === "updates.push.services.mozilla.com" ||
       host === "push.services.mozilla.com" ||
-      host === "web.push.apple.com";
+      host === "web.push.apple.com" ||
+      // Microsoft Edge on Windows uses the Windows Push Notification Service.
+      host.endsWith(".notify.windows.com");
   } catch {
     return false;
   }

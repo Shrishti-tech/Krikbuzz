@@ -6,6 +6,9 @@ describe("push notification controls", () => {
     expect(isAllowedPushEndpoint("https://fcm.googleapis.com/fcm/send/opaque")).toBe(true);
     expect(isAllowedPushEndpoint("https://updates.push.services.mozilla.com/wpush/v2/opaque")).toBe(true);
     expect(isAllowedPushEndpoint("https://web.push.apple.com/opaque")).toBe(true);
+    expect(isAllowedPushEndpoint("https://wns2-pn1p.notify.windows.com/w/?token=opaque")).toBe(true);
+    expect(isAllowedPushEndpoint("https://notify.windows.com.attacker.example/opaque")).toBe(false);
+    expect(isAllowedPushEndpoint("https://evilnotify.windows.com.example/opaque")).toBe(false);
     expect(isAllowedPushEndpoint("http://fcm.googleapis.com/fcm/send/opaque")).toBe(false);
     expect(isAllowedPushEndpoint("https://fcm.googleapis.com.attacker.example/opaque")).toBe(false);
     expect(isAllowedPushEndpoint("https://user@fcm.googleapis.com/opaque")).toBe(false);

@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { lazy, Suspense, useEffect } from "react";
 import { useAuthStore } from "./store/authStore";
 import { authService } from "./services/authService";
+import { shouldEndSession } from "./services/session";
 import { useThemeStore } from "./store/themeStore";
 import ThemeToggle from "./components/ThemeToggle";
 import { ToastProvider } from "./components/Toast";
@@ -33,7 +34,7 @@ function App() {
     }
     authService.me()
       .then(({ user }) => { if (active) setUser(user); })
-      .catch(() => { if (active) logout(); })
+      .catch((error) => { if (active && shouldEndSession(error)) logout(); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [token, logout, setLoading, setUser]);
