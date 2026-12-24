@@ -329,7 +329,10 @@ button { color: inherit; }
 .toast-error > svg { color: #f87171; }
 .toast button { margin-left: auto; display: grid; place-items: center; border: 0; background: none; color: #93a2b3; cursor: pointer; }
 
-body[data-theme="light"] { background: #edf2f5; color: #102033; --white: #102033; --muted: #526579; --line: rgba(35,55,76,.16); }
+body[data-theme="light"] { background: #edf2f5; color: #102033; --white: #102033; --muted: #526579; --line: rgba(35,55,76,.16); --gold: #a16207; }
+/* Delivery badges keep their dark fills in the light theme, so their labels stay light. */
+body[data-theme="light"] .timeline-ball,body[data-theme="light"] .commentary-ball { color: #fff; }
+body[data-theme="light"] .timeline-extra,body[data-theme="light"] .commentary-extra { color: #fbbf24; }
 body[data-theme="light"] .site-header,
 body[data-theme="light"] .auth-brand-mobile,
 body[data-theme="light"] .dashboard-sidebar,
@@ -575,7 +578,7 @@ body[data-theme="light"] .brand-wordmark small { color: #526579; }
 .matches-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
 .match-card { position: relative; min-width: 0; padding: 18px; border: 1px solid var(--line); background: var(--ink-2); }
 .featured-match { border-color: rgba(34,197,94,.32); }
-.featured-label { position: absolute; right: 12px; top: 12px; color: var(--gold); font: 700 8px "Barlow Condensed",sans-serif; letter-spacing: .1em; }
+.featured-label { display: block; margin: -6px 0 10px; text-align: right; color: var(--gold); font: 700 8px "Barlow Condensed",sans-serif; letter-spacing: .1em; }
 .match-card-top { display: flex; justify-content: space-between; color: var(--muted); font: 700 9px "Barlow Condensed",sans-serif; letter-spacing: .1em; }
 .match-card-status { display: flex; align-items: center; gap: 6px; text-transform: uppercase; }
 .match-card-status i, .match-card-foot i { width: 6px; height: 6px; border-radius: 50%; background: var(--red); }
@@ -603,7 +606,7 @@ body[data-theme="light"] .brand-wordmark small { color: #526579; }
 .match-centre-page { min-height: 100vh; background: var(--ink); }
 .mc-header { height: 68px; position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 28px; padding: 0 28px; border-bottom: 1px solid var(--line); background: rgba(8,15,25,.96); backdrop-filter: blur(12px); }
 .mc-nav { display: flex; align-items: center; gap: 24px; margin-right: auto; color: var(--muted); font-size: 11px; }
-.mc-nav a,.mc-nav .nav-current { color: var(--white); }.mc-nav span { white-space: nowrap; }.mc-nav small { color: var(--gold); margin-left: 4px; font-size: 8px; }
+.mc-nav a,.mc-nav .nav-current,.mc-nav .mc-nav-link { color: var(--white); }.mc-nav .mc-nav-link { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }.mc-nav span { white-space: nowrap; }.mc-nav small { color: var(--gold); margin-left: 4px; font-size: 8px; }
 .mc-header-actions { display: flex; align-items: center; gap: 10px; }.mc-header-actions button:last-child { border: 0; background: none; color: var(--muted); cursor: pointer; }.mc-profile { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .mc-menu-button { display: none; border: 0; background: none; }
 .match-centre { max-width: 1180px; margin: auto; padding: 26px 28px 50px; }

@@ -249,7 +249,7 @@ export default function MatchCentrePage() {
   }
 
   return (
-    <MatchShell menuOpen={menuOpen} setMenuOpen={setMenuOpen} user={user} logout={logout} navigate={navigate} connectionState={connectionState}>
+    <MatchShell menuOpen={menuOpen} setMenuOpen={setMenuOpen} user={user} logout={logout} navigate={navigate} connectionState={connectionState} onAsk={() => setActiveTab("Ask the Match")}>
       <main className="match-centre">
         {offlineMode && (
           <aside className="offline-banner" role="status" aria-live="polite">
@@ -314,7 +314,7 @@ export default function MatchCentrePage() {
         {activeTab === "Overview" && (
           <div className="mc-grid">
             <section className="mc-card">
-              <h2>Current over</h2>
+              <h2>Recent deliveries</h2>
               <DeliveryTimeline deliveries={recentDeliveries} />
             </section>
             <section className="mc-card">
@@ -351,7 +351,7 @@ export default function MatchCentrePage() {
   );
 }
 
-function MatchShell({ children, menuOpen, setMenuOpen, user, logout, navigate, connectionState }) {
+function MatchShell({ children, menuOpen, setMenuOpen, user, logout, navigate, connectionState, onAsk }) {
   return (
     <div className="match-centre-page">
       <header className="mc-header">
@@ -361,7 +361,7 @@ function MatchShell({ children, menuOpen, setMenuOpen, user, logout, navigate, c
           <Link to="/dashboard" onClick={() => setMenuOpen(false)}>Live Matches</Link>
           <span className="nav-current">Match Centre</span>
           <Link to="/leaderboard">Leaderboard</Link>
-          <span>Ask the Match</span>
+          {onAsk ? <button type="button" className="mc-nav-link" onClick={() => { onAsk(); setMenuOpen(false); }}>Ask the Match</button> : <span>Ask the Match</span>}
         </nav>
         <div className="mc-header-actions"><InstallAppButton /><ThemeToggle /><span className="mc-profile">{user?.name}</span><button type="button" onClick={() => { logout(); navigate("/login"); }}>Logout</button></div>
       </header>
