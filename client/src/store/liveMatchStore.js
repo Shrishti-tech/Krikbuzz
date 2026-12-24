@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
+import { mergeInningsSummary } from "../services/inningsSummaries.js";
 
 const MAX_CHAT_MESSAGES = 200;
 const MAX_PREDICTIONS = 50;
@@ -67,9 +68,7 @@ export const useLiveMatchStore = create(
         set({ aiCommentaries: [...byKey.values()].slice(-200) });
       },
       upsertInningsSummary: (summary) => {
-        const key = `${summary.matchId}:${summary.matchCycle}:${summary.innings}`;
-        const summaries = get().inningsSummaries.filter((item) => `${item.matchId}:${item.matchCycle}:${item.innings}` !== key);
-        set({ inningsSummaries: [...summaries, summary].slice(-30) });
+        set({ inningsSummaries: mergeInningsSummary(get().inningsSummaries, summary) });
       },
       applyDelivery: (delivery) => {
         const state = get();
