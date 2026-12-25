@@ -645,4 +645,17 @@ Run against the deployed site and backend, from outside Railway. Five temporary 
 - **Known limits:**
   - **AI commentary (M6a): PARTIAL.** About 0.2% of deliveries have Groq commentary because of the free quota (100 requests a day).
   - **Hosting:** the Railway trial credit ($4.90 left) runs out around 14 January 2027. Keeping two replicas after that needs the Hobby plan.
-  - **Voice input:** not yet tested with a real microphone (see DEPLOYMENT.md 0b).
+  - **Voice input:** real microphone input was later verified by the project owner (see the final submission check below).
+
+## Final submission check (25 December 2026)
+
+- **Production:** the website and `/api/health` are healthy. Both Railway replicas are up, with exactly one simulator leader, private Railway Redis and MongoDB Atlas connected, and one delivery every 3 s with contiguous sequence numbers.
+- **Repository:** `main` matches GitHub and the working tree is clean. The `.env.example` files hold placeholders only, and a secret scan by exact value (repository, history, live bundle, API responses, logs) found no exposed credentials.
+- **Manual checks:**
+  - Real microphone voice input: **PASS** (by the project owner).
+  - Read aloud: passed the automated check (the answer text is passed to `speechSynthesis`). There is no separate Stop control.
+  - Old Redis Cloud database: deleted; nothing used it.
+  - Admin credentials: kept in a password manager.
+- **Known limits:**
+  - **AI commentary covers about 0.2% of deliveries** (46 of 21,992) on the free Groq quota, so M6(a) is **PARTIAL**. Every other delivery uses clearly labelled deterministic commentary.
+  - **Hosting:** the Railway trial credit runs out around **14 January 2027**. Two replicas after that need the Hobby plan ($5 a month); otherwise roll back to one instance ([DEPLOYMENT.md section 0a](DEPLOYMENT.md#0a-distributed-production-mode-25-december-2026)).

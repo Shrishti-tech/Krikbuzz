@@ -264,16 +264,17 @@ Contract: `wss://…/ws?matchId=demo&since=<seq>`. Window: 09:10:08–09:14:18 U
 - **Out-of-pocket spending:** $0.
 - **Rollback:** the procedure in section 0a is unchanged. It was not used.
 
-### Manual verification still needed
-1. **Real microphone (voice Ask the Match).** In desktop Chrome or Edge:
-   1. Sign in, open the demo match, then Ask the Match.
-   2. Click **Speak** and allow the microphone.
-   3. Say "What is the score?". The words appear in the question box.
-   4. Edit the text, then click **Ask**.
-   5. Click **Read aloud** and check that the answer is spoken.
-   6. Reset the site's microphone permission to **Block**, click **Speak** again, and check that the message suggests typing instead.
-   7. In Firefox (no speech recognition), clicking **Speak** shows "Voice input is not supported by this browser."
-2. **Installation from the browser's install prompt.** Chromium reports the app installable. Installing it on a phone has not been tried.
+### Manual verification and final checks (25 December 2026)
+| Item | Result |
+| --- | --- |
+| Real microphone, voice Ask the Match | **PASS**, by the project owner in desktop Chrome/Edge on the production site. **Speak** asked for microphone access. "Who is the top scorer in the current match?" appeared in the question box without being sent, the text could be edited, and **Ask** returned a "Verified match data" answer (no AI request). |
+| Read aloud | Automated check passed: the answer text is passed to `speechSynthesis`. Spoken audio awaits the owner's confirmation. There is no separate Stop control: speech is cancelled when the tab is left, and pressing **Read aloud** again restarts it. |
+| Old Redis Cloud database | **Removed** by the project owner in the Redis Cloud console. Nothing referenced it: production uses `redis.railway.internal`, the local tests use Upstash, and there are no Redis Cloud hosts in the repository, its history, the docs or the deployments. After the deletion, both replicas, Redis, MongoDB and the simulator were healthy, with no restarts. |
+| Admin credentials | Saved by the owner in a password manager. The plaintext file on the operator's desktop is deleted only with the owner's authorization. The password did not appear in the repository, history, bundle, logs or test outputs, so it was not rotated. |
+| Secret scan | The production Groq key, JWT secret, MongoDB URL and password, Redis URL and password, VAPID private key, the Railway CLI token and the admin password were checked by exact value, without printing them. Places checked: Git history, tracked files, docs, the live frontend bundle, public API responses, the last 500 lines of the Railway logs, and test outputs. **None found.** The only pattern matches were a password-less `127.0.0.1` development URL and a deliberately fake password in a test. |
+| AI commentary coverage (M6a) | **PARTIAL:** 46 of 21,992 deliveries (about **0.2%**) have Groq commentary on the free quota (100 requests a day, commentary stops when 60 remain). Every other delivery carries clearly labelled deterministic commentary. |
+| Hosting | Railway trial: $4.90 of $5 credit left on 25 December (about $0.24 a day), so it runs out around **14 January 2027**, before the trial ends on about 23 January. Keeping 2 replicas afterwards needs Hobby ($5 a month, owner approval). Otherwise use the single-instance rollback in section 0a. Vercel Hobby, Atlas M0 and Groq free cost $0. |
+| Phone installation | Not tried. Chromium reports the app installable, with no installability errors. |
 
 ## 1. Architecture
 
