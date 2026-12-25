@@ -374,6 +374,10 @@ async function _generateDelivery(matchId, random = Math.random, settlementCallba
       wicket: ballDoc.wicket,
       isLegal: ballDoc.isLegal,
       inningsComplete: result.inningsComplete,
+      // Commentary already stored with the ball (the deterministic line when AI commentary is off);
+      // AI commentary follows in a commentary_update event.
+      commentary: ballDoc.commentary,
+      commentaryStatus: ballDoc.commentaryStatus,
       // Server time (ms) at which the delivery was committed; lets clients and monitoring
       // measure delivery latency.
       generatedAt: ballDoc.generatedAt,

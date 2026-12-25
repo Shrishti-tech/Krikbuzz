@@ -952,3 +952,5 @@ body[data-theme="light"] .admin-operations-heading h1 { color: #102033; }
   .ask-match-actions { flex-wrap: wrap; justify-content: flex-end; }
   .offline-banner { margin-inline: -4px; }
 }
+/* New live lines are inserted above; the page adjusts scroll itself, so native anchoring must not add a second correction. */
+.commentary-card { overflow-anchor: none; }

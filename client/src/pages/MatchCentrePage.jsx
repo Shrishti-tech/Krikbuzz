@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Activity, ArrowLeft, Menu, Radio, RefreshCw, Shield, X } from "lucide-react";
 import { api } from "../services/api";
@@ -14,6 +14,7 @@ import InstallAppButton from "../components/InstallAppButton";
 import WicketNotifications from "../components/WicketNotifications";
 import { useLiveMatchStore } from "../store/liveMatchStore";
 import { loadOfflineScorecard, saveOfflineScorecard } from "../services/offlineScorecard";
+import { commentaryUpdatesByKey, commentaryView, mergeDeliveries, missingAfter } from "../services/commentaryFeed";
 
 // Recharts is only downloaded when the Analytics tab is first opened.
 const AnalyticsView = lazy(() => import("../components/AnalyticsView"));
@@ -52,6 +53,11 @@ export default function MatchCentrePage() {
   const [commentary, setCommentary] = useState([]);
   const [commentaryFilter, setCommentaryFilter] = useState("all");
   const [nextCursor, setNextCursor] = useState(null);
+  const commentaryRef = useRef(null);
+  const commentaryFilterRef = useRef("all");
+  // Newest delivery the Commentary tab has accounted for, whatever the filter.
+  const commentarySeenSeqRef = useRef(0);
+  const commentaryScrollRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [triggering, setTriggering] = useState(false);
@@ -94,9 +100,11 @@ export default function MatchCentrePage() {
       setMatch(latestMatch);
       setScorecard(scorecardResponse.data);
       setAnalytics(analyticsResponse.data);
-      setCommentary(commentaryResponse.data.deliveries || []);
+      const firstPage = commentaryResponse.data.deliveries || [];
+      setCommentary((current) => mergeDeliveries(current, firstPage, commentaryFilterRef.current));
+      commentarySeenSeqRef.current = Math.max(commentarySeenSeqRef.current, firstPage[0]?.seq || 0);
       useLiveMatchStore.getState().mergeAiCommentaries((commentaryResponse.data.deliveries || []).filter((delivery) => delivery.commentary));
-      setNextCursor(commentaryResponse.data.nextCursor);
+      if (commentaryFilterRef.current === "all") setNextCursor(commentaryResponse.data.nextCursor);
       const updatedAt = Date.now();
       setOfflineSnapshot({
         matchId,
@@ -207,12 +215,20 @@ export default function MatchCentrePage() {
   }, [lastSeq, match, matchId]);
 
   async function loadCommentary(cursor = 0) {
+    const filter = commentaryFilter;
+    const seenAtRequest = useLiveMatchStore.getState().lastSeq;
     try {
       const response = await api.get(`/matches/${encodeURIComponent(matchId)}/commentary`, {
-        params: { limit: 20, cursor: cursor || undefined, filter: commentaryFilter }
+        params: { limit: 20, cursor: cursor || undefined, filter }
       });
+      if (filter !== commentaryFilterRef.current) return;
       const deliveries = response.data.deliveries || [];
-      setCommentary((current) => cursor ? [...current, ...deliveries] : deliveries);
+      useLiveMatchStore.getState().mergeAiCommentaries(deliveries.filter((delivery) => delivery.commentary));
+      // A fresh first page keeps any live deliveries that arrived while it was loading.
+      setCommentary((current) => cursor
+        ? mergeDeliveries(current, deliveries, filter)
+        : mergeDeliveries(deliveries, current.filter((delivery) => delivery.seq > (deliveries[0]?.seq || 0)), filter));
+      if (!cursor) commentarySeenSeqRef.current = Math.max(seenAtRequest, deliveries[0]?.seq || 0);
       setNextCursor(response.data.nextCursor);
     } catch {
       setError("Older commentary could not be loaded.");
@@ -220,8 +236,52 @@ export default function MatchCentrePage() {
   }
 
   useEffect(() => {
+    commentaryFilterRef.current = commentaryFilter;
     loadCommentary();
   }, [commentaryFilter]);
+
+  // Live commentary: new deliveries from the existing WebSocket stream are added to the open list.
+  // Deliveries missed while disconnected (more than the store keeps) are fetched once from REST.
+  useEffect(() => {
+    const seenBefore = commentarySeenSeqRef.current;
+    // Wait for the first page; deliveries the tab has already accounted for are skipped.
+    const live = recentDeliveries.filter((delivery) => delivery.matchId === matchId && delivery.seq > seenBefore);
+    if (!seenBefore || !live.length) return;
+    const filter = commentaryFilterRef.current;
+    const gapAfter = missingAfter(seenBefore, live.map((delivery) => delivery.seq));
+    commentarySeenSeqRef.current = Math.max(...live.map((delivery) => delivery.seq));
+    const prepend = (deliveries) => {
+      setCommentary((current) => {
+        const next = mergeDeliveries(current, deliveries, filter);
+        const section = commentaryRef.current;
+        // Keep the reader's place when they have scrolled into the list to read older commentary.
+        // Recorded only when lines are really added, so no stale height is applied later.
+        if (next !== current && section && section.getBoundingClientRect().top < 0) {
+          commentaryScrollRef.current = document.documentElement.scrollHeight;
+        }
+        return next;
+      });
+    };
+    prepend(live);
+    if (gapAfter === null) return;
+    api.get(`/matches/${encodeURIComponent(matchId)}/commentary`, { params: { since: gapAfter, limit: 100, filter } })
+      .then((response) => {
+        if (filter !== commentaryFilterRef.current) return;
+        const missed = response.data.deliveries || [];
+        useLiveMatchStore.getState().mergeAiCommentaries(missed.filter((delivery) => delivery.commentary));
+        if (missed.length === 100) loadCommentary();
+        else prepend(missed);
+      })
+      .catch(() => {});
+  }, [recentDeliveries, matchId]);
+
+  useLayoutEffect(() => {
+    if (commentaryScrollRef.current === null) return;
+    const grown = document.documentElement.scrollHeight - commentaryScrollRef.current;
+    commentaryScrollRef.current = null;
+    // Instant, so the page does not visibly glide (the site uses smooth scrolling).
+    if (grown > 0) window.scrollBy({ top: grown, behavior: "instant" });
+  }, [commentary]);
 
   async function triggerDelivery() {
     if (triggering) return;
@@ -326,7 +386,7 @@ export default function MatchCentrePage() {
 
         {activeTab === "Scorecard" && <ScorecardView data={offlineMode && offlineSnapshot ? offlineSnapshot.scorecard : scorecard} />}
         {activeTab === "Commentary" && (
-          <section className="mc-card commentary-card">
+          <section className="mc-card commentary-card" ref={commentaryRef}>
             <div className="commentary-toolbar">
               {["all", "boundaries", "wickets", "extras"].map((filter) => (
                 <button key={filter} type="button" className={commentaryFilter === filter ? "active" : ""} onClick={() => setCommentaryFilter(filter)}>{filter}</button>
@@ -383,15 +443,18 @@ function DeliveryTimeline({ deliveries }) {
 
 function CommentaryList({ deliveries, compact = false, aiCommentaries = [] }) {
   if (!deliveries.length) return <div className="mc-empty">No commentary available.</div>;
-  const commentaryBySeq = new Map(aiCommentaries.filter((item) => item.matchId === deliveries[0]?.matchId).map((item) => [`${item.matchCycle}:${item.innings}:${item.seq}`, item.commentary]));
-  return <div className={compact ? "commentary-list compact" : "commentary-list"}>{deliveries.map((delivery) => (
-    <article key={`${delivery.seq}-${delivery._id || ""}`}>
+  const updates = commentaryUpdatesByKey(aiCommentaries, deliveries[0]?.matchId);
+  return <div className={compact ? "commentary-list compact" : "commentary-list"}>{deliveries.map((delivery) => {
+    const view = commentaryView(delivery, updates);
+    return (
+    <article key={delivery.seq} data-seq={delivery.seq}>
       <span className={`commentary-ball commentary-${delivery.wicket ? "wicket" : delivery.runs >= 6 ? "six" : delivery.runs >= 4 ? "four" : !delivery.isLegal ? "extra" : "neutral"}`}>
         {deliveryLabel(delivery)}
       </span>
-      <div><strong>{delivery.over}.{delivery.ball} · {delivery.batsman} batting</strong><p>{commentaryBySeq.get(`${delivery.matchCycle}:${delivery.innings}:${delivery.seq}`) || delivery.commentary || (delivery.wicket ? `Wicket: ${delivery.dismissalType || "dismissal"}` : delivery.extraType && delivery.extraType !== "none" ? `${delivery.extraType} · ${delivery.runs} run(s)` : `${delivery.runs} run(s) scored`)}</p><small>{delivery.commentaryStatus === "pending" ? "Generating…" : delivery.commentaryStatus === "fallback" ? "Verified fallback" : delivery.commentary ? "AI-assisted" : ""}</small></div>
+      <div><strong>{delivery.over}.{delivery.ball} · {delivery.batsman} batting</strong><p>{view.text || (delivery.wicket ? `Wicket: ${delivery.dismissalType || "dismissal"}` : delivery.extraType && delivery.extraType !== "none" ? `${delivery.extraType} · ${delivery.runs} run(s)` : `${delivery.runs} run(s) scored`)}</p><small>{view.label}</small></div>
     </article>
-  ))}</div>;
+    );
+  })}</div>;
 }
 
 function ScorecardView({ data }) {

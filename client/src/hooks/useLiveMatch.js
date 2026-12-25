@@ -67,6 +67,8 @@ export function useLiveMatch(matchId = "demo") {
                   wicket: ball.wicket,
                   dismissalType: ball.dismissalType,
                   isLegal: ball.isLegal,
+                  commentary: ball.commentary,
+                  commentaryStatus: ball.commentaryStatus,
                   scoreboard: useLiveMatchStore.getState().scoreboard
                 });
               }

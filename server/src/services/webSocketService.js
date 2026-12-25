@@ -160,6 +160,8 @@ class MatchWebSocketServer {
       matchCycle: ball.matchCycle,
       isLegal: ball.isLegal,
       inningsComplete: ball.inningsComplete,
+      commentary: ball.commentary ?? null,
+      commentaryStatus: ball.commentaryStatus ?? null,
       generatedAt: ball.generatedAt ?? null,
       scoreboard
     };
