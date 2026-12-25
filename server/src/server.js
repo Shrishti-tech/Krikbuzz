@@ -118,7 +118,7 @@ async function start() {
       `instance=${instanceId}`,
       "mongodb=connected",
       `runtime=${env.RUNTIME_MODE}`,
-      `redis=${distributed ? (redisService.status().ready ? "connected" : "unavailable") : "disabled"}${distributed ? ` (TLS, prefix ${prefix})` : ""}`,
+      `redis=${distributed ? (redisService.status().ready ? "connected" : "unavailable") : "disabled"}${distributed ? ` (${env.REDIS_URL.startsWith("rediss:") ? "TLS" : "Railway private network"}, prefix ${prefix})` : ""}`,
       `groq=${aiService.isConfigured() ? `configured (${env.GROQ_MODEL})` : "not configured"}`,
       "websocket=/ws",
       `simulatorLeader=${leadership ? leadership.isLeader() : "single-instance"}`
