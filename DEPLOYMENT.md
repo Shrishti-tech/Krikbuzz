@@ -1,43 +1,46 @@
 # Krikbuzz Live — Production Deployment Guide
 
-This guide covers deploying the frontend to Vercel and the backend to an always-running Node.js host, using MongoDB Atlas, Redis (a private Railway Redis service in production; Upstash for the isolated local tests), Groq and Web Push (VAPID). Every setting below comes from this repository. Values in `<angle brackets>` are placeholders: replace them with your real values, and never commit them.
+This guide covers deploying the frontend to Vercel and the backend to an always-running Node.js host, using MongoDB Atlas, Redis (a private Redis service in production; a TLS Redis provider for the isolated local tests), Groq and Web Push (VAPID). Every setting below comes from this repository. Values in `<angle brackets>` are placeholders: replace them with your real values, and never commit them.
 
 - Repository: `https://github.com/Shrishti-tech/Krikbuzz`
 - Branch: `main`
 - Node.js: `22.x` (pinned in `engines` in `package.json`, `client/package.json` and `server/package.json`)
 
-## 0. Live production deployment (24 December 2026)
+## 0. Live production deployment
 
 | | |
 | --- | --- |
-| Frontend | https://krikbuzz-live-chi-gilt.vercel.app (Vercel Hobby, project `krikbuzz-live`, root `client`, connected to GitHub `main`, so every push deploys) |
-| Backend | https://backend-production-1b918b30.up.railway.app (Railway project `krikbuzz-live`, service `backend`, region Amsterdam `ams`, **2 replicas** since 25 December 2026; see section 0a) |
+| Frontend | https://krikbuzz-live-chi-gilt.vercel.app (Vercel, root `client`, deployed automatically from GitHub `main`) |
+| Backend | https://backend-production-1b918b30.up.railway.app (Railway service `backend`, region Amsterdam, **2 replicas** since 25 December 2026; see section 0a) |
 | Health | https://backend-production-1b918b30.up.railway.app/api/health returns `{"status":"ok"}` |
 | WebSocket | `wss://backend-production-1b918b30.up.railway.app/ws?matchId=demo&since=0` (accepts only the frontend origin) |
-| Database | MongoDB Atlas M0, project `Krikbuzz Live`, cluster `krikbuzz-live` (AWS Frankfurt `EU_CENTRAL_1`), database `krikbuzz`. The user `krikbuzz-app` has `readWrite@krikbuzz` only. Network access `0.0.0.0/0`, because Railway's free and trial plans have no static outbound IP. |
-| Runtime | `RUNTIME_MODE=distributed` since 25 December 2026: two replicas, with a private Railway Redis service (section 0a). From 24 to 25 December it ran in `single-instance` mode. |
-| AI | Groq free tier, `openai/gpt-oss-120b`. `AI_REQUESTS_PER_MINUTE=10`, `AI_DAILY_RESERVE=60` |
-| Push | The existing VAPID key pair. `VAPID_SUBJECT` is the frontend URL. |
+| Database | MongoDB Atlas M0 (AWS Frankfurt), with a least-privilege database user (`readWrite` on the application database only) over TLS |
+| Runtime | `RUNTIME_MODE=distributed` since 25 December 2026: two replicas with a private Redis service (section 0a). From 24 to 25 December it ran in `single-instance` mode. |
+| AI | Groq `openai/gpt-oss-120b` on the free quota. `AI_REQUESTS_PER_MINUTE=10`, `AI_DAILY_RESERVE=60` |
+| Push | One persistent VAPID key pair. `VAPID_SUBJECT` is the frontend URL. |
 
-The backend also accepts optional Gemini, OpenRouter or OpenAI-compatible provider credentials. Provider keys remain server-only; configure `AI_PRIMARY_PROVIDER` and `AI_SECONDARY_PROVIDER` only when valid credentials have been added. No provider account, API key or paid plan is created by repository code.
+The application is deployed using cloud hosting services and is subject to provider resource limits.
+
+The backend also accepts optional Gemini, OpenRouter or OpenAI-compatible provider credentials. Provider keys stay on the server. Configure `AI_PRIMARY_PROVIDER` and `AI_SECONDARY_PROVIDER` only after valid credentials have been added. The repository code creates no provider accounts or API keys.
 
 **Configuration in use**
-- The deploy settings are stored on the Railway service itself (set through the Railway API, so no `railway.json` or config-as-code file is involved, and the 2027-01-01 `railway.json` cutoff does not affect this deployment):
+- The deploy settings are stored on the Railway service itself, not in a `railway.json` or other config-as-code file:
   - start command `npm start`; build command `echo Backend has no build step`
   - health check `/api/health`, 120 s timeout
-  - restart policy `ON_FAILURE`, up to 10 retries. The server exits with code 0 only after a graceful `SIGTERM` shutdown, which Railway sends itself. Crashes and startup failures exit non-zero, so they restart automatically. A deploy with `railway up` resets the policy to `ON_FAILURE`, even if it was set to `ALWAYS` through the API beforehand.
+  - restart policy `ON_FAILURE`, up to 10 retries. The server exits with code 0 only after a graceful `SIGTERM` shutdown, which Railway sends itself. Crashes and startup failures exit non-zero, so they restart automatically.
   - no deployment overlap, 10 s draining
   - no build step, because the frontend is deployed on Vercel
-- Backend variables were set with `railway variable set`, with secrets sent through `--stdin`:
+- Backend variables were set with `railway variable set`, with secret values sent through `--stdin`:
   - `NODE_ENV`, `CLIENT_ORIGIN`, `RUNTIME_MODE`, `MONGODB_URI`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `INSTANCE_ID`
   - `AI_*`, `GROQ_API_KEY`, `GROQ_MODEL`
   - `VAPID_*`
 - The frontend's only variable is `VITE_API_URL=https://backend-production-1b918b30.up.railway.app/api`.
-- The production admin was seeded with `railway run --service backend -- npm run seed:admin --workspace=server`. Its credentials are kept privately by the operator, not in this repository.
+- The production admin was seeded with `railway run --service backend -- npm run seed:admin --workspace=server`. Its credentials are not stored in this repository.
+- The backend is redeployed from a clean checkout with `railway up --ci --service backend`.
 
 **Live verification (24 December 2026)**
 
-Run against the deployed URLs from outside both platforms, in headless Microsoft Edge, with a QA fan account that was deleted afterwards. The results:
+Run against the deployed URLs from outside both platforms, in headless Microsoft Edge, with a QA fan account that was deleted afterwards.
 
 | Area | Result |
 | --- | --- |
@@ -50,58 +53,61 @@ Run against the deployed URLs from outside both platforms, in headless Microsoft
 | Predictions | Submitted in the UI and stored |
 | Chat | A benign message was approved by Groq moderation and stored (`moderationProvider=groq`). A threatening message was rejected with 422 and never stored. |
 | Ask the Match | Answered and labelled "AI answer · grounded in match data" |
-| AI commentary | 30 balls came from Groq (`groq/ready`); the rest are labelled deterministic fallbacks once the budget reserve is reached |
+| AI commentary | 30 balls came from Groq (`groq/ready`). Once the budget reserve was reached, the rest used labelled deterministic fallbacks. |
 | Innings summaries | Generated. The latest is a labelled deterministic fallback, because the daily Groq budget had dropped below the reserve. |
 | PWA | Manifest served; service worker active over HTTPS |
 | Offline scorecard | After going offline and reloading, the shell loads from the service worker and shows the saved scorecard, labelled "Last updated" |
 | Wicket push | Subscribed in Edge (Windows push service). A real wicket (ball 413) was accepted by the push service and shown by the service worker as "Wicket at Krikbuzz Live". |
-| Voice | Voice input and Read aloud buttons are present, and the browser speech APIs are available. This is a UI-level check; no microphone was used. |
+| Voice | The voice input and Read aloud buttons are present, and the browser speech APIs are available. This was a UI-level check only; microphone input was verified manually later (section 0b). |
 | Security | No page errors and no `http:` or `ws:` requests. No stack traces in responses. |
 
 **Production issues found and fixed during deployment**
-- **Sessions ended on network errors.** The session check at startup logged fans out on any failure, so a reload while offline or during a redeploy ended the session and hid the offline scorecard. Only 401 or 403 now end a session.
-- **Push from real browsers was rejected.** The server schema refused `PushSubscription.toJSON()`, because browsers include `expirationTime`. So no real browser could enable push.
+- **Sessions ended on network errors.** The startup session check logged fans out on any failure, so a reload while offline or during a redeploy ended the session and hid the offline scorecard. Now only 401 or 403 end a session.
+- **Push from real browsers was rejected.** The server schema refused `PushSubscription.toJSON()`, because browsers include `expirationTime`.
 - **Edge push endpoints were not allowed.** Edge on Windows uses `*.notify.windows.com`, which was missing from the push endpoint allow-list.
-- **The Vercel CLI broke `.gitignore`.** It appended `.env*`, which would have ignored the `.env.example` templates. The rule was removed.
+- **The Vercel CLI changed `.gitignore`.** It appended `.env*`, which would have ignored the `.env.example` templates. The rule was removed.
 
-**Measured resource use and cost**
-- **Railway (first hour):** CPU averaged 0.02 vCPU. The Node process used about 140 MB of memory (RSS), peaking at 494 MB during deploys, when old and new containers briefly overlap. Network traffic was well under 2 MB.
-- **Estimated Railway usage:** $2–3 a month, using Railway's rates of $10 per GB of memory a month and $20 per vCPU a month. That is within the $5 monthly credit.
-- **Actual spend so far:** $0. Railway trial credit used: $0.0013. Vercel Hobby, Atlas M0 and Groq free cost $0. Redis is not used.
+**Measured resource use (single instance, first hour)**
+- CPU averaged 0.02 vCPU.
+- The Node process used about 140 MB of memory (RSS). It peaked at 494 MB during deploys, while the old and new containers briefly overlapped.
+- Network traffic was well under 2 MB.
 
-**Operator actions and limits**
-1. **Railway trial.** The workspace is on Railway's 30-day trial, created on 24 December 2026, with a $5 credit and no card. When the trial ends or the credit runs out, Railway stops the deployment. Before about 23 January 2027, choose the **Free** plan ($0, $5 a month of credit) or Hobby ($5 a month) in the Railway dashboard, then redeploy.
-   - On Free, services sleep after 5–10 minutes with no outbound traffic. The simulator writes to MongoDB every 3 seconds, which Railway counts as outbound traffic, so it should stay awake. Free also limits a service to 0.5 GB of RAM and **1 replica**, so distributed mode with 2 replicas needs Hobby after the trial (section 0a).
-2. **GitHub auto-deploy for the backend (optional).** Railway can't see the repository until you install the Railway GitHub app with access to `Shrishti-tech/Krikbuzz` (https://github.com/apps/railway-app/installations/new). Then run `railway service source connect --repo Shrishti-tech/Krikbuzz --branch main --service backend`. Until then, redeploy the backend from a clean checkout with `railway up --ci --service backend`.
-3. **Railway configuration.** Done: the settings above now live on the service, and `railway.json` was removed from the repository. Change them in the service settings in the Railway dashboard. Even if two deployments ever overlapped, each ball is committed only when the stored sequence matches (`MATCH_STATE_CONFLICT` otherwise), and `{matchId, seq}` is a unique index, so a second simulator cannot write duplicate balls.
-4. **Groq quota.** The free quota (reported as 10 requests a minute and 100 a day) gives about 30–40 AI commentary requests a day. Each request usually covers one or two deliveries, which is well under 1% of the roughly 28,800 deliveries a day. No secondary AI provider is configured, so failover is not active in production. Background work is limited to two thirds of each minute, with one slot kept for innings summaries. Commentary stops when 60 daily requests remain, summaries when 30 remain, and the rest are kept for moderation and Ask the Match. After that, commentary and summaries use labelled fallbacks. If the daily quota runs out completely, chat returns 503 until it resets. Continuous AI commentary on every ball needs paid capacity (section 6), which is not enabled.
-5. **Storage.** Atlas M0 (512 MB) grows by about 11 MB a day from ball history (section 4).
-6. **Region.** The backend runs in Amsterdam and the database in Frankfurt. Railway chooses the region on the free and trial plans.
+**Operational notes**
+1. **Duplicate simulators are impossible.** Each ball is committed only when the stored sequence matches (`MATCH_STATE_CONFLICT` otherwise), and `{matchId, seq}` is a unique index. A second simulator therefore cannot write duplicate balls, even if two deployments overlap.
+2. **AI quota.**
+   - The free Groq quota (10 requests a minute and 100 a day) gives about 30–40 AI commentary requests a day. Each request usually covers one or two deliveries, which is well under 1% of the roughly 28,800 deliveries a day.
+   - No secondary AI provider is configured, so failover is not active in production.
+   - Commentary stops when 60 daily requests remain, and summaries stop when 30 remain. The rest are kept for moderation and Ask the Match.
+   - If the daily quota runs out completely, chat returns 503 until it resets.
+3. **Storage.** Atlas M0 (512 MB) grows by about 11 MB a day from ball history (section 4).
+4. **Region.** The backend runs in Amsterdam and the database in Frankfurt.
 
 ## 0a. Distributed production mode (25 December 2026)
 
-Since 25 December 2026 the backend runs as **two replicas in distributed mode**, coordinated through a private Railway Redis service in the same project. The public URLs did not change.
+Since 25 December 2026 the backend has run as **two replicas in distributed mode**, coordinated through a private Redis service in the same Railway project. The public URLs did not change.
 
 **Setup**
 | | |
 | --- | --- |
-| Redis | Railway service `Redis` (image `redis:8.2`, 500 MB volume at `/data`, password set). It has no public domain and no TCP proxy, so it can be reached only on Railway's private network (`redis.railway.internal`, encrypted WireGuard between services). |
+| Redis | A Railway Redis service (`redis:8.2`, with a persistent volume at `/data` and password authentication). It has no public domain and no TCP proxy, so it is reachable only on Railway's encrypted private network (`redis.railway.internal`). |
 | Backend | `multiRegionConfig: { ams: { numReplicas: 2 } }`. Railway spreads incoming connections randomly across replicas, with no sticky sessions. |
-| Variables | `RUNTIME_MODE=distributed`, `REDIS_URL=${{Redis.REDIS_URL}}` (a Railway reference variable, so the password is never copied), `REDIS_KEY_PREFIX=krikbuzz-prod`, `INSTANCE_ID=railway-ams`. Each replica appends its own `RAILWAY_REPLICA_ID`, giving IDs such as `railway-ams-bb0ca775-c42`. MongoDB, JWT, AI and VAPID settings are unchanged and shared. |
+| Variables | `RUNTIME_MODE=distributed`. `REDIS_URL` is a Railway reference variable, so the password is never copied by hand. `REDIS_KEY_PREFIX=krikbuzz-prod` and `INSTANCE_ID=railway-ams`; each replica appends its own `RAILWAY_REPLICA_ID`, giving IDs such as `railway-ams-bb0ca775-c42`. The MongoDB, JWT, AI and VAPID settings are shared and unchanged. |
 | TLS rule | `REDIS_URL` must use `rediss://`. The only exception is plain `redis://` to a `*.railway.internal` host, which never leaves the private network. Look-alike hosts such as `redis.railway.internal.example.com` are rejected. |
 
-**Why Railway Redis and not Upstash or Redis Cloud**
-- Distributed mode uses about 156 Redis commands a minute with 2 replicas (measured in production; see below), which is about 6.7 million a month.
-- The Upstash free plan allows 500K a month, enough for about 2 days. Its pay-as-you-go plan would cost about $13 a month.
-- Redis Cloud's free plan has no TLS, so it is excluded.
-- Railway Redis has no command quota. It is billed only for its memory and CPU, about $0.40 a month at the measured 34 MB and 0.003 vCPU.
+**Why a private Redis service**
+- Distributed mode uses about 156 Redis commands a minute with 2 replicas (measured in production; see below), or about 6.7 million a month.
+- Hosted Redis plans with a monthly command quota (for example 500K commands a month) would be used up within days.
+- The private Railway Redis has no command quota and never leaves the private network.
 
 **How the switch was made (no uncoordinated simulators)**
 1. The new code was deployed first, still in single-instance mode. The old code would have rejected the private-network URL.
 2. The distributed variables were set with `--skip-deploys`.
 3. The replica count was set to 2.
 4. A single `railway up` replaced the single instance (deployment overlap 0) with two distributed replicas.
-5. Exactly one replica took the Redis lease, with fence 2. A replica that loses the lease cannot commit a ball: MongoDB fencing, commits conditional on `currentSeq`, and the unique `{matchId, seq}` index all prevent it. The switch paused ball generation for 14.2 s.
+5. Exactly one replica took the Redis lease, with fence 2. The switch paused ball generation for 14.2 s. A replica without the lease cannot commit a ball, because three mechanisms prevent it:
+   - MongoDB fencing
+   - commits conditional on `currentSeq`
+   - the unique `{matchId, seq}` index
 
 **Production verification (25 December 2026, run from outside Railway)**
 | Check | Result |
@@ -110,33 +116,31 @@ Since 25 December 2026 the backend runs as **two replicas in distributed mode**,
 | Clients on different instances | 10 clients: 5 on each replica (8/2 in another run, 5/3 in the chat check) |
 | Cross-instance delivery | 10 clients for 60 s: 210 deliveries, 0 missing, 0 duplicate, 0 out of order. Arrival spread between clients on different replicas: average 16 ms, max 42 ms. |
 | Latency | From the ball's `generatedAt` to arrival at a client outside Railway: average 247 ms, P95 277 ms, max 278 ms. This includes internet transit and any clock offset between the two machines. |
-| Controlled failover | A Railway deployment restart (both replicas restarted, with 10 clients connected). Leadership moved from fence 3 to fence 4, and the longest pause in ball generation was 18.3 s (the first run: 15.1 s, fence 2 to 3). All 10 clients reconnected and replayed. Each received every ball 20345–20390: 0 missing, 0 duplicate, 0 out of order. Railway has no API to restart one replica, and per-replica SSH needs an SSH key on the account, so a single-leader kill was verified only locally (12.8 s, see `npm run verify:distributed`). |
+| Controlled failover | A Railway deployment restart, which restarted both replicas, with 10 clients connected. Leadership moved from fence 3 to fence 4, and the longest pause in ball generation was 18.3 s (the first run: 15.1 s, fence 2 to 3). All 10 clients reconnected and replayed. Each received every ball from 20345 to 20390: 0 missing, 0 duplicate, 0 out of order. Railway has no API to restart a single replica, so killing a single leader was verified only locally (12.8 s, `npm run verify:distributed`). |
 | Redis outage | The Redis service was restarted with 8 clients connected. It reloaded its keys from the volume, both replicas reconnected on their own, and the leader kept fence 4. There were no client disconnects and 0 missing, duplicate or out-of-order deliveries. One ball was delayed by 5.4 s. |
 | Shared chat limit | 8 concurrent posts spread across both replicas: exactly 5 accepted by the limiter, 3 got 429. These posts were rejected by the built-in rules, so no AI request was made. |
-| Chat | One message (moderated by Groq): received exactly once by all 8 clients on both replicas. Three retries with the same `clientMessageId` were deduplicated (200). History was consistent on every request. |
+| Chat | One message (moderated by Groq): received exactly once by all 8 clients on both replicas. Three retries with the same `clientMessageId` were de-duplicated (200). History was consistent on every request. |
 | Predictions | 3 concurrent identical submissions: 1 accepted (201), 2 rejected (409). Consistent on every read. |
 | Data integrity | 20,399 balls with no gaps and no duplicate seqs. 61,600 journal events with no duplicate eventSeq. One innings summary per innings. |
-| Test data | One temporary `qa-dist-*@example.test` account, with its 1 chat message and 1 prediction, was deleted afterwards. Production users: 2, as before. |
+| Test data | The temporary `qa-dist-*@example.test` account and its chat message and prediction were deleted afterwards. |
 
-Ask the Match (10 a minute) and the authentication limit (30 per 15 minutes) share Redis in the same way. They were verified only locally, with a mocked AI provider (`npm run verify:distributed`, 40/40 checks). Testing them in production would have used real Groq quota or locked the IP out for 15 minutes.
+Ask the Match (10 a minute) and the authentication limit (30 per 15 minutes) share Redis in the same way. They were verified only locally, with a mocked AI provider (`npm run verify:distributed`, 40/40 checks). Testing them in production would have used real Groq quota or locked the test IP out for 15 minutes.
 
 **Redis command consumption (production, 2 replicas)**
 | Source | Commands a minute |
 | --- | --- |
-| Event publishing (about 3 events a ball: the ball, its commentary update, and related events) | about 60 |
+| Event publishing (about 3 events per ball: the ball, its commentary update, and related events) | about 60 |
 | AI admission, release and daily-budget scripts | about 40 |
 | Leader lease renewal | about 20 |
-| Lease and acquire attempts (both replicas) | about 40 |
+| Lease acquisition attempts (both replicas) | about 40 |
 | **Total** | **about 156 a minute: about 9.4K an hour, 225K a day, 6.7M a month** |
 
-Each delivery causes about 5–6 commands. The rest is background coordination that runs whether or not balls are being delivered. On Railway Redis the number of commands has no effect on cost, so the command paths were not changed this late in the project. The simulator still produces one ball every 3 s.
+Each delivery causes about 5–6 commands. The rest is background coordination that runs whether or not balls are being delivered. No command is issued per connected client.
 
-**Resource use and cost with 2 replicas**
-- **Backend (both replicas together):** about 0.54 GB of memory (peak 0.79 GB during the deploy) and 0.07 vCPU. Each Node process uses about 116–121 MB RSS.
+**Resource use with 2 replicas**
+- **Backend (both replicas together):** about 0.54 GB of memory (peak 0.79 GB during the deploy) and 0.07 vCPU. Each Node process uses about 116–124 MB RSS.
 - **Redis:** about 34 MB of memory and 0.003 vCPU.
-- **Estimated cost:** about $0.24 a day (about $7 a month) at Railway's rates. It is still covered by the trial credit: about $0.09 of the $5 had been used by 25 December.
-- **The credit will not last the full 30 days at this rate.** At about $0.24 a day, the remaining credit runs out around 13–14 January 2027, before the trial ends on about 23 January.
-- **After the trial**, the Free plan allows only 1 replica per service (and 0.5 GB of RAM). Keeping 2 replicas needs Hobby ($5 a month, including $5 of usage). That is a paid decision for the operator and is not enabled.
+- The application is deployed using cloud hosting services and is subject to provider resource limits. If the hosting plan allows only one replica per service, use the single-instance rollback below; every feature except multi-instance failover keeps working.
 
 **Rollback to single-instance mode (about 1 minute)**
 ```sh
@@ -144,7 +148,7 @@ railway variable set RUNTIME_MODE=single-instance --service backend --skip-deplo
 railway api 'mutation { serviceInstanceUpdate(serviceId:"<backend service id>", environmentId:"<environment id>", input:{ multiRegionConfig: { ams: { numReplicas: 1 } } }) }'
 railway up --ci --service backend
 ```
-`REDIS_URL` can stay set, because single-instance mode ignores Redis. The `Redis` service can then be removed in the dashboard to stop its (small) cost.
+`REDIS_URL` can stay set, because single-instance mode ignores Redis. The Redis service can then be removed if it is no longer needed.
 
 ## 0b. Final production verification (25 December 2026)
 
@@ -152,19 +156,19 @@ Run from outside Railway against https://krikbuzz-live-chi-gilt.vercel.app and h
 
 **Deployed architecture at verification time**
 - **Vercel** serves the frontend.
-- **Railway** runs the `backend` service with 2 replicas, `railway-ams-bb0ca775-c42` (leader, fence 4) and `railway-ams-efdad1b6-e78`, in `RUNTIME_MODE=distributed`. A private Railway `Redis` service on `redis.railway.internal` has no domain and no TCP proxy.
+- **Railway** runs the `backend` service with 2 replicas in `RUNTIME_MODE=distributed`: `railway-ams-bb0ca775-c42` (leader, fence 4) and `railway-ams-efdad1b6-e78`. A private Redis service on `redis.railway.internal` has no domain and no TCP proxy.
 - **MongoDB Atlas** M0 holds the data.
-- **Groq** free tier provides the AI features.
+- **Groq** (free quota) provides the AI features.
 
 ### 50-client WebSocket load test (M3)
 Contract: `wss://…/ws?matchId=demo&since=<seq>`. Window: 09:10:08–09:14:18 UTC.
 
 | Measure | Result |
 | --- | --- |
-| Connected clients | 50 of 50 (open time: average 979 ms, max 1,516 ms, including the TLS handshake from India to Amsterdam) |
+| Connected clients | 50 of 50. Open time: average 979 ms, max 1,516 ms, including the TLS handshake from the test machine to Amsterdam. |
 | Clients per instance | 24 on `efdad1b6`, 26 on `bb0ca775` (stable across 24 samples) |
 | Duration | 250 s |
-| Simulator leaders | 1 (`bb0ca775`, fence 4) in all 28 samples; match `simulatorOwner` unchanged |
+| Simulator leaders | 1 (`bb0ca775`, fence 4) in all 28 samples; the match's `simulatorOwner` never changed |
 | Unique balls | 83 (seq 20695–20777), contiguous in MongoDB |
 | Ball interval | median 3,001 ms, P95 3,009 ms, max 3,050 ms |
 | Expected / actual deliveries | 4,150 / 4,150 |
@@ -175,24 +179,28 @@ Contract: `wss://…/ws?matchId=demo&since=<seq>`. Window: 09:10:08–09:14:18 U
 | Arrival spread across all clients for one ball | average 44 ms, P95 76 ms, max 202 ms |
 | Memory | RSS 116–117 MB before, 122–124 MB at peak per replica (heap 39 → 45 MB) |
 | Redis commands | 582 in 251 s from both replicas (about 139 a minute) |
-| Railway credit | about $0.005 for the 28-minute verification window |
 
-**Measurement uncertainty.** Latency compares the server's `generatedAt` with the client's arrival time. The client clock was measured against `time.cloudflare.com` (NTP) and found to be 60–74 ms ahead (median 62 ms). The corrected figures subtract 62 ms, so they are accurate to roughly ±15 ms plus any offset of Railway's clock, which is assumed to be NTP-synchronised. The figures include internet transit from the test machine (India) to Amsterdam. They are ball-delivery times, not WebSocket ping times. The cross-client spread does not depend on either clock.
+**Measurement uncertainty.**
+- **Method:** latency compares the server's `generatedAt` with the client's arrival time. These are ball-delivery times, not WebSocket ping times.
+- **Clock correction:** the client clock was measured against `time.cloudflare.com` (NTP) and found to be 60–74 ms ahead (median 62 ms). The corrected figures subtract 62 ms.
+- **Accuracy:** roughly ±15 ms, plus any offset in Railway's clock, which is assumed to be NTP-synchronised.
+- **Transit:** the figures include internet transit from the test machine to Amsterdam.
+- **Cross-client spread:** does not depend on either clock.
 
 ### Reconnection and replay
-- 10 clients (spread across both replicas) closed their sockets for 15 s and reconnected with `since=<last received seq>`.
-- They missed 62 deliveries in total (5–7 each) and **recovered all 62**, in order, before any newer live ball. There were no duplicates.
+- 10 clients, spread across both replicas, closed their sockets for 15 s and reconnected with `since=<last received seq>`.
+- Between them they missed 62 deliveries (5–7 each) and **recovered all 62**, in order, before any newer live ball. There were no duplicates.
 - Time from reconnect to the last missed ball: average 776 ms, P50 663 ms, max 954 ms. After reconnecting the clients were split 26/23.
 
 ### Always-live simulator
-- With all test clients closed and 0 WebSocket clients on either replica for 60 s, 23 balls were generated and persisted, at a median interval of 3,000 ms (max 3,014 ms). There was 1 leader throughout.
-- 5 clients then reconnected from their last seq. Each received all 24 balls generated since, with 0 missing, in order.
+- With all test clients closed and 0 WebSocket clients on either replica for 60 s, 23 balls were generated and stored, at a median interval of 3,000 ms (max 3,014 ms). There was 1 leader throughout.
+- 5 clients then reconnected from their last seq. Each received all 24 balls generated since then, in order, with 0 missing.
 
 ### API contract (production)
 | Endpoint | Verified |
 | --- | --- |
 | `GET /api/health` | 200, body exactly `{"status":"ok"}` |
-| `POST /api/auth/signup` `{email,password,name}` | 201 `{token, user{id,name,email,role,createdAt}}`. A supplied `role: "admin"` is ignored (role is `fan`). Invalid input → 400, duplicate email → 409. There is no password or hash in the response, and the password is stored as bcrypt with cost 12. |
+| `POST /api/auth/signup` `{email,password,name}` | 201 `{token, user{id,name,email,role,createdAt}}`. A supplied `role: "admin"` is ignored (the role is `fan`). Invalid input → 400, duplicate email → 409. The response contains no password or hash, and the password is stored as a bcrypt hash with cost 12. |
 | `POST /api/auth/login` `{email,password}` | 200 `{token,user}`. A wrong password gets 401 with a generic message. |
 | Bearer authentication | `/api/auth/me` returns 200 with a token and 401 without one. A tampered payload or an `alg=none` token gets 401. |
 | `GET /api/matches` | 200, includes `demo` |
@@ -200,17 +208,21 @@ Contract: `wss://…/ws?matchId=demo&since=<seq>`. Window: 09:10:08–09:14:18 U
 | `POST /api/matches/:id/predictions` `{innings,over,bucket}` | 201 pending. Errors: no token → 401, invalid bucket → 400, wrong innings → 400, duplicate → 409, an over that has started → 400. |
 | `GET /api/matches/:id/leaderboard` | 200 `{leaderboard[], currentUser}` with no email. It showed the settled prediction (3 points). |
 | `POST /api/matches/:id/chat` `{text}` | 201, moderated by Groq and delivered over WebSocket. Errors: no token → 401, empty or over-long → 400. The built-in rules reject abuse with 422 (`abusive_language`); Groq rejects a threat with 422 (`threatening_content`). Rejected messages are neither stored nor broadcast. |
-| `POST /api/matches/:id/ask` `{question}` | 200 `{answer, source, …}`. A score question is answered from match data. Prompt injection gets 400 with no AI call. A grounded Groq answer declined what the data does not establish. An off-topic question failed fact validation and got 503 ("could not safely answer"); nothing was invented. |
-| `POST /api/matches/:id/simulate` | 401 without a token, 403 for a fan. It was not run as admin on production, to avoid advancing the live match; the admin path passes in the local distributed test (201 on the leader, 409 on a follower). |
+| `POST /api/matches/:id/ask` `{question}` | 200 `{answer, source, …}`. A score question is answered from match data. Prompt injection gets 400 with no AI call. A grounded Groq answer declined to state what the data does not establish. An off-topic question failed fact validation and got 503 ("could not safely answer"); nothing was invented. |
+| `POST /api/matches/:id/simulate` | 401 without a token, 403 for a fan. It was not run as admin in production, so as not to advance the live match. The admin path passes in the local distributed test (201 on the leader, 409 on a follower). |
+
+Of the 51 checks in the script, 49 passed as written. The 2 failures were errors in the script, and the server's results were correct:
+- The over total double-counted extras: in the ball data, `runs` already includes extras.
+- The lock check expected a "locked" window state, but a started over is refused with 400 and the window moves straight on to the next over.
 
 **Predictions:**
-- One real prediction (over 4, bucket 6–10) settled exactly once: `actualRuns` 15, so bucket 11+, adjacent, so 3 points, which is correct.
+- One real prediction (over 4, bucket 6–10) settled exactly once and correctly: `actualRuns` was 15, so the bucket was 11+, which is adjacent, so it scored 3 points.
 - The unique index `{userId, matchId, matchCycle, innings, over}` holds, with 0 duplicates in production.
-- The 10/3/0 scoring scenarios and cross-instance consistency are also covered by the local suites and by Part 2 (3 concurrent submissions → 201, 409, 409).
+- The 10/3/0 scoring scenarios and cross-instance consistency are also covered by the local suites and by section 0a (3 concurrent submissions → 201, 409, 409).
 
-**Chat rate limit:** 5 per 10 s, shared across replicas, verified in Part 2 (5 accepted, 3 limited out of 8 concurrent posts). When AI moderation is unavailable, chat returns 503 "Chat moderation is temporarily unavailable" (fail-closed). This is covered by the local tests and was not forced in production.
+**Chat rate limit:** 5 per 10 s, shared across replicas, verified in section 0a (5 accepted and 3 limited out of 8 concurrent posts). When AI moderation is unavailable, chat returns 503 "Chat moderation is temporarily unavailable" (fails closed). This is covered by the local tests and was not forced in production.
 
-**AI use during verification:** 5 real Groq requests (2 chat moderations, 2 Ask, 1 earlier Ask). 18 of the 100 daily requests remained afterwards.
+**AI use during verification:** 5 real Groq requests (2 chat moderations, 2 Ask, 1 earlier Ask).
 
 ### Browser verification (Edge, headless)
 - **Focused checks, 21 of 21 passed:**
@@ -220,16 +232,29 @@ Contract: `wss://…/ws?matchId=demo&since=<seq>`. Window: 09:10:08–09:14:18 U
   - Chromium installability errors: none
   - signup through the UI
   - live scoreboard and live Commentary tab with AI-assisted / Verified fallback labels
-  - Ask the Match: editable question, answer from match data, read aloud passes the answer to `speechSynthesis` (a spy, no audio)
+  - Ask the Match: editable question, answer from match data, and read aloud passing the answer to `speechSynthesis` (checked with a spy, without audio)
   - voice input paths
   - wicket-notification controls
   - offline: saved scorecard with an offline banner; prediction, chat and Ask controls disabled
-  - back online: banner clears and live data resumes
+  - back online: the banner clears and live data resumes
   - no `http:`/`ws:` requests and no console errors
-- **Voice input** used a mocked `SpeechRecognition`: a transcript reaches the editable field, permission denied shows "Voice input could not be completed. You can type your question instead.", and an unsupported browser shows "Voice input is not supported by this browser." **Real microphone input is not verified.**
-- **Layout review, no problems:** landing, login, signup, dashboard, leaderboard and all 9 match tabs at 390, 768 and 1366 px in dark and light themes, plus admin at 390 and 1366 px. Checked for horizontal overflow, unnamed controls, unlabelled inputs, missing alt text and placeholder text. All 10 links work. No insecure requests and no console errors.
-- **Defect found and fixed (`605a0ab`):** after the backend was briefly unavailable, or after a reload while offline, the match centre stayed in "Last known" offline mode with actions disabled, even once the socket was Live again. Clearing offline mode depended on a browser `online` event, which does not fire in those cases. The page now reloads the match once the socket is Live. In the diagnostic run the banner stayed for more than 80 s before the fix and cleared at +12 s after it (about 1 s after Live).
-- **Wicket push:** genuine delivery was verified on 24 December (ball 413, shown by the service worker). In production there is 0 duplicate jobs per wicket, every job maps to a wicket ball, and no job lists the same endpoint twice. The unique `{matchId, matchCycle, seq}` index holds. Only the VAPID public key reaches the client.
+- **Voice input in automation** used a mocked `SpeechRecognition`:
+  - A transcript reaches the editable field.
+  - Permission denied shows "Voice input could not be completed. You can type your question instead."
+  - An unsupported browser shows "Voice input is not supported by this browser."
+  - Real microphone input was verified manually (see below).
+- **Layout review: no problems.**
+  - Pages: landing, login, signup, dashboard, leaderboard and all 9 match tabs at 390, 768 and 1366 px in dark and light themes, plus admin at 390 and 1366 px.
+  - Checked for horizontal overflow, unnamed controls, unlabelled inputs, missing alt text and placeholder text.
+  - All 10 links work. No insecure requests and no console errors.
+- **Defect found and fixed (`605a0ab`):**
+  - The bug: after the backend was briefly unavailable, or after a reload while offline, the match centre stayed in "Last known" offline mode with actions disabled, even once the socket was Live again. Clearing offline mode depended on a browser `online` event, which does not fire in those cases.
+  - The fix: the page now reloads the match once the socket is Live.
+  - In the diagnostic run, the banner stayed for more than 80 s before the fix. After it, the banner cleared at +12 s, about 1 s after the socket went Live.
+- **Wicket push:**
+  - Genuine delivery was verified on 24 December (ball 413, shown by the service worker).
+  - In production there are no duplicate jobs per wicket, every job maps to a wicket ball, and no job lists the same endpoint twice. The unique `{matchId, matchCycle, seq}` index holds.
+  - Only the VAPID public key reaches the client.
 
 ### Security
 - **Transport:** HTTP redirects to HTTPS (301), with HSTS and `nosniff`, and no `X-Powered-By` header.
@@ -237,43 +262,36 @@ Contract: `wss://…/ws?matchId=demo&since=<seq>`. Window: 09:10:08–09:14:18 U
 - **WebSocket:** a foreign `Origin` is refused with 403.
 - **Errors:** malformed JSON gets 400 and unknown routes 404, with no stack traces or internals. Stack traces appear only in server logs.
 - **Roles:** fans get 403 from `/simulate` and `/admin/operations`.
-- **Secrets:** no secrets in tracked files or in Git history (patterns: Groq keys, MongoDB/Redis URLs with passwords, private keys). The only tracked env files are the `.env.example` templates. The live JS bundle contains only the HTTPS backend URL and no secrets.
+- **Secrets:** no secrets in tracked files or in Git history (patterns checked: Groq keys, MongoDB/Redis URLs with passwords, private keys). The only tracked env files are the `.env.example` templates. The live JS bundle contains only the HTTPS backend URL and no secrets.
 - **Redis:** it has no service domain and no TCP proxy, so it is reachable only from the project's private network.
-- **Dependencies:** `npm audit --omit=dev` reports 4 moderate warnings, all in the build-time chain `vite-plugin-pwa` → `workbox-build` → `glob`/`minimatch`. None of this ships to browsers or the server. The suggested fix is a breaking `vite-plugin-pwa` change, so it was not applied. The full audit, which includes dev tools, reports 20 moderate warnings, all of them in build and test tooling.
+- **Dependencies:**
+  - `npm audit --omit=dev` reports 4 moderate warnings, all in the build-time chain `vite-plugin-pwa` → `workbox-build` → `glob`/`minimatch`. None of this code ships to browsers or the server.
+  - The suggested fix is a breaking `vite-plugin-pwa` change, so it was not applied.
+  - The full audit, including dev tools, reports 20 moderate warnings, all in build and test tooling.
 
 ### Tests (25 December 2026)
 | Suite | Result |
 | --- | --- |
 | Server, serial (`jest --runInBand`) | 191 passed, 3 skipped, 0 failed |
-| Server, parallel (default Jest workers) | 190 passed, 1 failed, 3 skipped. The MongoDB signup test exceeded the default 5 s timeout: it runs about 4 `bcryptjs` cost-12 operations (822 ms each when idle) plus Atlas round trips while 4 workers share 4 cores. It passes serially and on its own, so this is a timing issue in the test environment, not a production defect. The WebSocket load test that failed in an earlier parallel run passed this time. |
+| Server, parallel (default Jest workers) | 190 passed, 1 failed, 3 skipped. The MongoDB signup test exceeded the default 5 s timeout: it runs about 4 `bcryptjs` cost-12 operations (822 ms each when idle) plus Atlas round trips, while 4 workers share 4 cores. It passes serially and on its own, so this is a timing issue in the test environment, not a production defect. |
 | Live Redis integration (`REDIS_INTEGRATION_TESTS=1`, isolated prefix) | 3 of 3 |
 | Client (`node --test`) | 16 of 16 |
 | Production build | passes |
 
-### Hosting and credit (09:38 UTC)
-- **Health:**
-  - both replicas healthy: MongoDB connected, Redis ready
-  - exactly one leader
-  - Redis deployment: SUCCESS
-  - Vercel: Ready (Production)
-- **Railway credit:**
-  - **Used:** $0.0965.
-  - **Remaining:** $4.9035 of $5, with the account still on trial.
-  - **Rate:** about $0.25 a day (measured over 28 minutes that included the load test; about $0.24 a day when idle). Most of it is backend memory, about 0.54 GB across both replicas.
-  - **Credit runs out:** about **14 January 2027**, before the trial ends on about 23 January 2027.
-- **Out-of-pocket spending:** $0.
-- **Rollback:** the procedure in section 0a is unchanged. It was not used.
+### Health after verification (09:38 UTC)
+- Both replicas were healthy, with MongoDB connected and Redis ready.
+- There was exactly one leader.
+- The Redis deployment status was SUCCESS, and the Vercel production deployment was Ready.
+- The rollback procedure in section 0a was not needed.
 
 ### Manual verification and final checks (25 December 2026)
 | Item | Result |
 | --- | --- |
-| Real microphone, voice Ask the Match | **PASS**, by the project owner in desktop Chrome/Edge on the production site. **Speak** asked for microphone access. "Who is the top scorer in the current match?" appeared in the question box without being sent, the text could be edited, and **Ask** returned a "Verified match data" answer (no AI request). |
-| Read aloud | Automated check passed: the answer text is passed to `speechSynthesis`. Spoken audio awaits the owner's confirmation. There is no separate Stop control: speech is cancelled when the tab is left, and pressing **Read aloud** again restarts it. |
-| Old Redis Cloud database | **Removed** by the project owner in the Redis Cloud console. Nothing referenced it: production uses `redis.railway.internal`, the local tests use Upstash, and there are no Redis Cloud hosts in the repository, its history, the docs or the deployments. After the deletion, both replicas, Redis, MongoDB and the simulator were healthy, with no restarts. |
-| Admin credentials | Saved by the owner in a password manager. The plaintext file on the operator's desktop is deleted only with the owner's authorization. The password did not appear in the repository, history, bundle, logs or test outputs, so it was not rotated. |
-| Secret scan | The production Groq key, JWT secret, MongoDB URL and password, Redis URL and password, VAPID private key, the Railway CLI token and the admin password were checked by exact value, without printing them. Places checked: Git history, tracked files, docs, the live frontend bundle, public API responses, the last 500 lines of the Railway logs, and test outputs. **None found.** The only pattern matches were a password-less `127.0.0.1` development URL and a deliberately fake password in a test. |
-| AI commentary coverage (M6a) | **PARTIAL:** 46 of 21,992 deliveries (about **0.2%**) have Groq commentary on the free quota (100 requests a day, commentary stops when 60 remain). Every other delivery carries clearly labelled deterministic commentary. |
-| Hosting | Railway trial: $4.90 of $5 credit left on 25 December (about $0.24 a day), so it runs out around **14 January 2027**, before the trial ends on about 23 January. Keeping 2 replicas afterwards needs Hobby ($5 a month, owner approval). Otherwise use the single-instance rollback in section 0a. Vercel Hobby, Atlas M0 and Groq free cost $0. |
+| Real microphone, voice Ask the Match | **PASS**, verified manually in desktop Chrome/Edge on the production site. **Speak** asked for microphone access. "Who is the top scorer in the current match?" appeared in the question box without being sent, the text could be edited, and **Ask** returned a "Verified match data" answer (no AI request). |
+| Read aloud | The automated check passed: the answer text is passed to `speechSynthesis`. The spoken audio was not separately confirmed by listening. There is no separate Stop control: speech is cancelled when the tab is left, and pressing **Read aloud** again restarts it. |
+| Secret scan | Every production secret was checked by exact value without printing it: the Groq key, JWT secret, database and Redis credentials, VAPID private key, hosting CLI token and admin password. Locations checked: Git history, tracked files, docs, the live frontend bundle, public API responses, recent server logs and test outputs. **None found.** The only pattern matches were a password-less `127.0.0.1` development URL and a deliberately fake password in a test. |
+| AI commentary coverage (M6a) | **PARTIAL.** 46 of 21,992 deliveries (about **0.2%**) have Groq commentary on the free quota (100 requests a day; commentary stops when 60 remain). Every other delivery carries clearly labelled deterministic commentary. |
+| Hosting | The application is deployed using cloud hosting services and is subject to provider resource limits. If a plan limit allows only one replica, use the single-instance rollback in section 0a. |
 | Phone installation | Not tried. Chromium reports the app installable, with no installability errors. |
 
 ## 1. Architecture
@@ -283,8 +301,9 @@ Browser (HTTPS) ──REST──▶ https://<backend-host>/api/...
                └──WSS───▶ wss://<backend-host>/ws?matchId=...&since=...
 Vercel (static SPA + service worker)     Always-on Node.js backend (Express + ws + simulator)
                                                  │            │             │
-                                         MongoDB Atlas   Upstash Redis   Groq API / Web Push
-                                                          (distributed mode only)
+                                         MongoDB Atlas   Redis (private    Groq API / Web Push
+                                                          or TLS; distributed
+                                                          mode only)
 ```
 
 The backend serves REST and WebSocket on the same port. The match simulator runs inside the backend process and plays a delivery about every 3 seconds, which is about 20 a minute or 28,800 a day. It must therefore run as a persistent process, never as a serverless function, and the host must never sleep on inactivity.
@@ -347,11 +366,11 @@ These values are also in [client/vercel.json](client/vercel.json), so the dashbo
   - Fly.io with automatic stopping turned off
   - a small VM
 - Free tiers that spin down on inactivity are **not suitable**: the live match would stop and WebSocket clients would disconnect.
-- Choosing and paying for a host is your decision.
+- Choose a host and plan that keep the process running continuously.
 
 **Minimum resources**
 - 1 always-on instance.
-- At startup the process used about 40 MB of heap and 88 MB of memory overall (RSS), measured locally in single-instance mode. Long-running memory has not been measured.
+- At startup the process used about 40 MB of heap and 88 MB of memory overall (RSS), measured locally in single-instance mode. In production each replica runs at about 116–124 MB RSS (section 0b).
 - 512 MB of RAM gives comfortable headroom.
 
 **Startup sequence**
@@ -385,7 +404,7 @@ Use [server/.env.example](server/.env.example) as the template.
 | `JWT_EXPIRES_IN` | `7d` (or your choice) |
 | `CLIENT_ORIGIN` | **Required.** `https://<frontend-host>`. Comma-separate several origins. No path, no trailing slash; `*` is rejected. |
 | `RUNTIME_MODE` | `single-instance` or `distributed` (see section 5) |
-| `REDIS_URL` | Distributed mode: `rediss://default:<password>@<database>.upstash.io:6379` |
+| `REDIS_URL` | Distributed mode: `rediss://default:<password>@<redis-host>:<port>`, or a private-network `redis://…@<service>.railway.internal:6379` reference variable |
 | `REDIS_KEY_PREFIX` | Distributed mode: for example `krikbuzz-prod`. Keep it the same on every instance and different from development or test prefixes. |
 | `INSTANCE_ID` | Optional and unique per instance (for example `api-1`). Empty means a random ID. |
 | `SIMULATOR_LEASE_MS` / `SIMULATOR_LEADER_POLL_MS` | `10000` / `3000` (defaults) |
@@ -407,7 +426,7 @@ Do not set `GROQ_API_BASE_URL` in production; the default is the Groq API. It ex
 - **WebSocket upgrades** that send a foreign `Origin` header are refused with 403.
 - **Proxy handling:** Express trusts one proxy hop, so login and question rate limits apply per real client IP rather than per proxy.
 - **Error responses never include stack traces.** Errors with status 500 or higher get a generic message. Raw MongoDB duplicate-key messages, which name collections and values, are replaced with a generic one.
-- **Redis** must be `rediss://`, and TLS certificate verification stays on.
+- **Redis** must be `rediss://` with TLS certificate verification on. The only exception is a private `*.railway.internal` host.
 - **No secrets reach the browser.** The frontend receives only the VAPID public key, from an authenticated endpoint, and `VITE_API_URL`.
 
 ## 4. MongoDB Atlas
@@ -431,7 +450,7 @@ Do not set `GROQ_API_BASE_URL` in production; the default is the Groq API. It ex
 - Deliveries are kept permanently. Locally that was about 387 bytes per ball, so roughly 11 MB a day at 28,800 balls a day.
 - The realtime event journal expires after 7 days. At about 500 bytes per event it levels off at roughly 100 MB.
 - Indexes, commentary and chat come on top of that.
-- So an M0 cluster (512 MB) fills in weeks of continuous running, not months. Watch Atlas storage, and approve a larger tier before it fills.
+- So an M0 cluster (512 MB) fills in weeks of continuous running, not months. Watch Atlas storage, and move to a larger tier or archive old deliveries before it fills.
 
 ## 5. Runtime mode: single-instance or distributed
 
@@ -449,17 +468,14 @@ Everything else works the same in both modes: the always-live simulator, persist
 
 If Redis fails at startup in distributed mode, the backend exits with an error. It never quietly falls back to single-instance mode.
 
-**Upstash free plan**
-- The plan allows 500K commands a month.
-- That lasts about 3.5 days with 1 distributed instance (AI off), or about 1.7 days with 2 instances (AI on).
-- So continuous distributed mode needs a paid Upstash plan. Production therefore uses Railway Redis instead (section 0a). Upstash is still used for the isolated local tests.
-- Single-instance mode on the free tiers is a valid production setup, but it does not demonstrate running two instances.
+**Choosing a Redis provider**
+- Continuous distributed mode issues about 225K commands a day with 2 replicas, so a provider with a small monthly command quota is used up within days. Production therefore uses a private Redis service with no command quota (section 0a). A TLS Redis provider is used for the isolated local tests.
+- Single-instance mode is a valid production setup, but it does not demonstrate running two instances.
 
-**Upstash settings for distributed mode**
-- Use the existing TLS database and its `rediss://` URL.
-- In the Upstash console, set eviction to off (`noeviction`).
+**Redis settings for distributed mode**
+- Use `rediss://` for any external provider, or a private-network host.
+- Turn eviction off (`noeviction`): locks, leases and rate-limit windows must never be evicted silently.
 - Use a dedicated `REDIS_KEY_PREFIX` such as `krikbuzz-prod`.
-- Keep the old Redis Cloud database unused: delete it, or rotate its password.
 
 ## 6. Groq AI capacity
 
@@ -484,13 +500,12 @@ Requests are prioritised in this order: **moderation, Ask the Match, innings sum
 - **Requests per minute:** at least 30, and `AI_REQUESTS_PER_MINUTE=30`. Commentary needs 20 a minute, and background work is capped at 2/3.
 - **Requests per day:** at least 28,800 for commentary, plus 2 summaries per match cycle, plus 1 per chat message, plus 1 per question, plus the reserve.
 - **Tokens per minute:** at least 30 × the real tokens per request. Read the provider's usage field for the real figure.
-- Upgrading is your decision.
 
 | Option (free account) | Settings | Effect |
 | --- | --- | --- |
 | A: AI commentary while the budget lasts (recommended on the free quota) | `AI_COMMENTARY_ENABLED=true`, `AI_REQUESTS_PER_MINUTE=10`, `AI_DAILY_RESERVE=60` | About 40 AI commentaries a day, then labelled fallbacks. About 60 requests a day kept for moderation, questions and summaries. |
 | B: keep the whole quota for fan-facing AI | `AI_COMMENTARY_ENABLED=false`, `AI_REQUESTS_PER_MINUTE=10`, `AI_DAILY_RESERVE=30` | All commentary is a labelled deterministic fallback. The daily budget goes to moderation, questions and summaries. |
-| C: paid capacity | Raise `AI_REQUESTS_PER_MINUTE` and the reserve to match the new limits | Needed for AI commentary on every ball. Requires your approval. |
+| C: higher provider capacity | Raise `AI_REQUESTS_PER_MINUTE` and the reserve to match the new limits | Needed for AI commentary on every ball. Not enabled in this deployment. |
 
 The daily reserve depends on Groq's rate-limit headers. If you change model, confirm the new model's limits in the Groq console.
 
@@ -522,11 +537,11 @@ The command refuses to overwrite an existing account. Do not leave the `SEED_ADM
 
 1. **Prepare external services.**
    - Atlas: cluster, database user, network access and URI.
-   - Upstash: needed only in distributed mode.
+   - Redis: needed only in distributed mode.
    - Groq: the API key.
    - VAPID: your existing pair.
    - A strong `JWT_SECRET`.
-   - Decide on the runtime mode, and get approval for any paid plans.
+   - Decide on the runtime mode, and check the hosting plan's limits (replicas, memory, sleep policy).
 2. **Deploy the backend.**
    - Use the settings in section 3 and the variables listed there.
    - For `CLIENT_ORIGIN`, use the frontend URL you expect: the Vercel production domain is `https://<vercel-project-name>.vercel.app` if that name is free. If you don't know it yet, use `https://<placeholder>.vercel.app`. The health check and startup do not depend on it.
