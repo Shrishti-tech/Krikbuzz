@@ -570,7 +570,7 @@ Verification on 24 December 2026, local machine (isolated MongoDB databases, moc
   - Persisted Groq commentary is shown and labelled "AI-assisted"; deterministic lines are labelled "Verified fallback", and no line carries both labels.
   - AI innings summaries are displayed.
   - There were no page errors.
-  - The Commentary tab is a paged history list. It loads when opened or filtered, not on every ball.
+  - The Commentary tab is a paged history list. It loads when opened or filtered, not on every ball. (Superseded on 25 December 2026: it now updates live; see Part 2.)
 - **M6 (AI commentary):** partial. AI commentary works, but the free Groq quota covers well under 1% of deliveries.
 
 ## Part 2: live Commentary tab and production Redis scaling (25 December 2026)
@@ -615,3 +615,34 @@ The live backend now runs **two Railway replicas in `RUNTIME_MODE=distributed`**
   - live Redis integration: 3 of 3 (isolated prefix)
   - client: 16 of 16
   - production build: passes
+
+## Part 3: final production verification (25 December 2026)
+
+Run against the deployed site and backend, from outside Railway. Five temporary `qa-p3-*@example.test` accounts were used and then deleted, with their 1 chat message and 1 prediction; production is back to its 2 users. Full figures are in [DEPLOYMENT.md section 0b](DEPLOYMENT.md#0b-final-production-verification-25-december-2026).
+
+- **50-client load test (M3):** 50 clients on `/ws?matchId=demo&since=<seq>` for 250 s.
+  - Clients split 24 and 26 across the two replicas, with one simulator leader throughout (fence 4).
+  - 83 balls produced 4,150 of 4,150 expected deliveries: 0 missing, 0 duplicate, 0 out of order, none over 1 s.
+  - Latency from `generatedAt` to arrival, corrected for this machine's measured clock offset: average 168 ms, P50 163 ms, P95 203 ms, P99 225 ms, max 382 ms.
+  - Ball interval: median 3,001 ms.
+- **Reconnect and replay:** 10 clients were disconnected for 15 s and missed 62 deliveries in total. All 62 were replayed in order, before any new ball, within 776 ms on average (954 ms at most).
+- **Always live:** with no clients connected for 60 s, 23 balls were still generated and persisted, one every 3.0 s. Reconnecting clients received all of them.
+- **API contract:** 51 checks covering health, signup/login/me, matches, balls replay, predictions, chat, Ask the Match, leaderboard, admin authorization, CORS, the WebSocket origin check and error responses. 49 passed when the script ran. The other 2 failures were mistakes in the test script; the server's results were correct:
+  - The over total double-counted extras. In the ball data `runs` already includes the extra, and the server's `actualRuns` (15) is right.
+  - The lock check expected a "locked" window state. A started over is refused with 400, and the window moves straight on to the next over.
+
+  A real prediction settled once with the correct 3 points (adjacent bucket) and appeared on the leaderboard.
+- **Browser:**
+  - **Focused checks:** 21 of 21 passed: PWA manifest, icons, service worker and installability; live scoreboard; live Commentary tab; Ask the Match; read aloud; voice paths; offline scorecard with disabled actions; recovery; no mixed content or console errors.
+  - **Layout review:** all pages and tabs at 390, 768 and 1366 px, in light and dark themes, plus admin. No problems found.
+- **Fix found by this verification (`605a0ab`):** if the backend was briefly unavailable, or the page was reloaded while offline, the match centre stayed on the "Last known" saved scorecard with actions disabled, even after live data resumed. It now reloads the match once the live connection returns. Before the fix the banner never cleared in the diagnostic run (more than 80 s). After it, the banner clears about 1 s after the socket goes Live.
+- **Tests:**
+  - server: 191 passed, 3 skipped (serial)
+  - live Redis integration: 3 of 3
+  - client: 16 of 16
+  - production build: passes
+  - **Parallel-only failure:** in a parallel Jest run, the MongoDB signup test can exceed Jest's default 5 s timeout. It performs about 4 `bcryptjs` cost-12 operations (822 ms each on this machine when idle) plus Atlas round trips, while 4 workers share 4 cores. It passes in serial runs and on its own. It is a test-environment timing issue, not a production defect, and the timeout was not raised.
+- **Known limits:**
+  - **AI commentary (M6a): PARTIAL.** About 0.2% of deliveries have Groq commentary because of the free quota (100 requests a day).
+  - **Hosting:** the Railway trial credit ($4.90 left) runs out around 14 January 2027. Keeping two replicas after that needs the Hobby plan.
+  - **Voice input:** not yet tested with a real microphone (see DEPLOYMENT.md 0b).

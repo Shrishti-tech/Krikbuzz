@@ -146,6 +146,135 @@ railway up --ci --service backend
 ```
 `REDIS_URL` can stay set, because single-instance mode ignores Redis. The `Redis` service can then be removed in the dashboard to stop its (small) cost.
 
+## 0b. Final production verification (25 December 2026)
+
+Run from outside Railway against https://krikbuzz-live-chi-gilt.vercel.app and https://backend-production-1b918b30.up.railway.app.
+
+**Deployed architecture at verification time**
+- **Vercel** serves the frontend.
+- **Railway** runs the `backend` service with 2 replicas, `railway-ams-bb0ca775-c42` (leader, fence 4) and `railway-ams-efdad1b6-e78`, in `RUNTIME_MODE=distributed`. A private Railway `Redis` service on `redis.railway.internal` has no domain and no TCP proxy.
+- **MongoDB Atlas** M0 holds the data.
+- **Groq** free tier provides the AI features.
+
+### 50-client WebSocket load test (M3)
+Contract: `wss://…/ws?matchId=demo&since=<seq>`. Window: 09:10:08–09:14:18 UTC.
+
+| Measure | Result |
+| --- | --- |
+| Connected clients | 50 of 50 (open time: average 979 ms, max 1,516 ms, including the TLS handshake from India to Amsterdam) |
+| Clients per instance | 24 on `efdad1b6`, 26 on `bb0ca775` (stable across 24 samples) |
+| Duration | 250 s |
+| Simulator leaders | 1 (`bb0ca775`, fence 4) in all 28 samples; match `simulatorOwner` unchanged |
+| Unique balls | 83 (seq 20695–20777), contiguous in MongoDB |
+| Ball interval | median 3,001 ms, P95 3,009 ms, max 3,050 ms |
+| Expected / actual deliveries | 4,150 / 4,150 |
+| Missing / duplicate / out of order | 0 / 0 / 0 |
+| Latency (generatedAt to arrival), corrected | average 167.5 ms, P50 163, P95 203, P99 225, max 382 ms (n = 4,075 live deliveries) |
+| Latency, raw | average 229.5 ms, P50 225, P95 265, P99 287, max 444 ms |
+| Deliveries over 1 s | 0 |
+| Arrival spread across all clients for one ball | average 44 ms, P95 76 ms, max 202 ms |
+| Memory | RSS 116–117 MB before, 122–124 MB at peak per replica (heap 39 → 45 MB) |
+| Redis commands | 582 in 251 s from both replicas (about 139 a minute) |
+| Railway credit | about $0.005 for the 28-minute verification window |
+
+**Measurement uncertainty.** Latency compares the server's `generatedAt` with the client's arrival time. The client clock was measured against `time.cloudflare.com` (NTP) and found to be 60–74 ms ahead (median 62 ms). The corrected figures subtract 62 ms, so they are accurate to roughly ±15 ms plus any offset of Railway's clock, which is assumed to be NTP-synchronised. The figures include internet transit from the test machine (India) to Amsterdam. They are ball-delivery times, not WebSocket ping times. The cross-client spread does not depend on either clock.
+
+### Reconnection and replay
+- 10 clients (spread across both replicas) closed their sockets for 15 s and reconnected with `since=<last received seq>`.
+- They missed 62 deliveries in total (5–7 each) and **recovered all 62**, in order, before any newer live ball. There were no duplicates.
+- Time from reconnect to the last missed ball: average 776 ms, P50 663 ms, max 954 ms. After reconnecting the clients were split 26/23.
+
+### Always-live simulator
+- With all test clients closed and 0 WebSocket clients on either replica for 60 s, 23 balls were generated and persisted, at a median interval of 3,000 ms (max 3,014 ms). There was 1 leader throughout.
+- 5 clients then reconnected from their last seq. Each received all 24 balls generated since, with 0 missing, in order.
+
+### API contract (production)
+| Endpoint | Verified |
+| --- | --- |
+| `GET /api/health` | 200, body exactly `{"status":"ok"}` |
+| `POST /api/auth/signup` `{email,password,name}` | 201 `{token, user{id,name,email,role,createdAt}}`. A supplied `role: "admin"` is ignored (role is `fan`). Invalid input → 400, duplicate email → 409. There is no password or hash in the response, and the password is stored as bcrypt with cost 12. |
+| `POST /api/auth/login` `{email,password}` | 200 `{token,user}`. A wrong password gets 401 with a generic message. |
+| Bearer authentication | `/api/auth/me` returns 200 with a token and 401 without one. A tampered payload or an `alg=none` token gets 401. |
+| `GET /api/matches` | 200, includes `demo` |
+| `GET /api/matches/:id/balls?since=<seq>` | 200 `{balls:[…]}`. Balls are strictly after `since`, ascending and contiguous, with every required field. A future `since` returns `[]`. A missing or invalid `since` gets 400, an unknown match 404. |
+| `POST /api/matches/:id/predictions` `{innings,over,bucket}` | 201 pending. Errors: no token → 401, invalid bucket → 400, wrong innings → 400, duplicate → 409, an over that has started → 400. |
+| `GET /api/matches/:id/leaderboard` | 200 `{leaderboard[], currentUser}` with no email. It showed the settled prediction (3 points). |
+| `POST /api/matches/:id/chat` `{text}` | 201, moderated by Groq and delivered over WebSocket. Errors: no token → 401, empty or over-long → 400. The built-in rules reject abuse with 422 (`abusive_language`); Groq rejects a threat with 422 (`threatening_content`). Rejected messages are neither stored nor broadcast. |
+| `POST /api/matches/:id/ask` `{question}` | 200 `{answer, source, …}`. A score question is answered from match data. Prompt injection gets 400 with no AI call. A grounded Groq answer declined what the data does not establish. An off-topic question failed fact validation and got 503 ("could not safely answer"); nothing was invented. |
+| `POST /api/matches/:id/simulate` | 401 without a token, 403 for a fan. It was not run as admin on production, to avoid advancing the live match; the admin path passes in the local distributed test (201 on the leader, 409 on a follower). |
+
+**Predictions:**
+- One real prediction (over 4, bucket 6–10) settled exactly once: `actualRuns` 15, so bucket 11+, adjacent, so 3 points, which is correct.
+- The unique index `{userId, matchId, matchCycle, innings, over}` holds, with 0 duplicates in production.
+- The 10/3/0 scoring scenarios and cross-instance consistency are also covered by the local suites and by Part 2 (3 concurrent submissions → 201, 409, 409).
+
+**Chat rate limit:** 5 per 10 s, shared across replicas, verified in Part 2 (5 accepted, 3 limited out of 8 concurrent posts). When AI moderation is unavailable, chat returns 503 "Chat moderation is temporarily unavailable" (fail-closed). This is covered by the local tests and was not forced in production.
+
+**AI use during verification:** 5 real Groq requests (2 chat moderations, 2 Ask, 1 earlier Ask). 18 of the 100 daily requests remained afterwards.
+
+### Browser verification (Edge, headless)
+- **Focused checks, 21 of 21 passed:**
+  - PWA manifest (standalone, colours)
+  - 192, 512 and maskable SVG icons served as `image/svg+xml`
+  - service worker `activated`
+  - Chromium installability errors: none
+  - signup through the UI
+  - live scoreboard and live Commentary tab with AI-assisted / Verified fallback labels
+  - Ask the Match: editable question, answer from match data, read aloud passes the answer to `speechSynthesis` (a spy, no audio)
+  - voice input paths
+  - wicket-notification controls
+  - offline: saved scorecard with an offline banner; prediction, chat and Ask controls disabled
+  - back online: banner clears and live data resumes
+  - no `http:`/`ws:` requests and no console errors
+- **Voice input** used a mocked `SpeechRecognition`: a transcript reaches the editable field, permission denied shows "Voice input could not be completed. You can type your question instead.", and an unsupported browser shows "Voice input is not supported by this browser." **Real microphone input is not verified.**
+- **Layout review, no problems:** landing, login, signup, dashboard, leaderboard and all 9 match tabs at 390, 768 and 1366 px in dark and light themes, plus admin at 390 and 1366 px. Checked for horizontal overflow, unnamed controls, unlabelled inputs, missing alt text and placeholder text. All 10 links work. No insecure requests and no console errors.
+- **Defect found and fixed (`605a0ab`):** after the backend was briefly unavailable, or after a reload while offline, the match centre stayed in "Last known" offline mode with actions disabled, even once the socket was Live again. Clearing offline mode depended on a browser `online` event, which does not fire in those cases. The page now reloads the match once the socket is Live. In the diagnostic run the banner stayed for more than 80 s before the fix and cleared at +12 s after it (about 1 s after Live).
+- **Wicket push:** genuine delivery was verified on 24 December (ball 413, shown by the service worker). In production there is 0 duplicate jobs per wicket, every job maps to a wicket ball, and no job lists the same endpoint twice. The unique `{matchId, matchCycle, seq}` index holds. Only the VAPID public key reaches the client.
+
+### Security
+- **Transport:** HTTP redirects to HTTPS (301), with HSTS and `nosniff`, and no `X-Powered-By` header.
+- **CORS:** only the frontend origin is allowed. A preflight from a foreign origin gets no `Access-Control-Allow-Origin`.
+- **WebSocket:** a foreign `Origin` is refused with 403.
+- **Errors:** malformed JSON gets 400 and unknown routes 404, with no stack traces or internals. Stack traces appear only in server logs.
+- **Roles:** fans get 403 from `/simulate` and `/admin/operations`.
+- **Secrets:** no secrets in tracked files or in Git history (patterns: Groq keys, MongoDB/Redis URLs with passwords, private keys). The only tracked env files are the `.env.example` templates. The live JS bundle contains only the HTTPS backend URL and no secrets.
+- **Redis:** it has no service domain and no TCP proxy, so it is reachable only from the project's private network.
+- **Dependencies:** `npm audit --omit=dev` reports 4 moderate warnings, all in the build-time chain `vite-plugin-pwa` → `workbox-build` → `glob`/`minimatch`. None of this ships to browsers or the server. The suggested fix is a breaking `vite-plugin-pwa` change, so it was not applied. The full audit, which includes dev tools, reports 20 moderate warnings, all of them in build and test tooling.
+
+### Tests (25 December 2026)
+| Suite | Result |
+| --- | --- |
+| Server, serial (`jest --runInBand`) | 191 passed, 3 skipped, 0 failed |
+| Server, parallel (default Jest workers) | 190 passed, 1 failed, 3 skipped. The MongoDB signup test exceeded the default 5 s timeout: it runs about 4 `bcryptjs` cost-12 operations (822 ms each when idle) plus Atlas round trips while 4 workers share 4 cores. It passes serially and on its own, so this is a timing issue in the test environment, not a production defect. The WebSocket load test that failed in an earlier parallel run passed this time. |
+| Live Redis integration (`REDIS_INTEGRATION_TESTS=1`, isolated prefix) | 3 of 3 |
+| Client (`node --test`) | 16 of 16 |
+| Production build | passes |
+
+### Hosting and credit (09:38 UTC)
+- **Health:**
+  - both replicas healthy: MongoDB connected, Redis ready
+  - exactly one leader
+  - Redis deployment: SUCCESS
+  - Vercel: Ready (Production)
+- **Railway credit:**
+  - **Used:** $0.0965.
+  - **Remaining:** $4.9035 of $5, with the account still on trial.
+  - **Rate:** about $0.25 a day (measured over 28 minutes that included the load test; about $0.24 a day when idle). Most of it is backend memory, about 0.54 GB across both replicas.
+  - **Credit runs out:** about **14 January 2027**, before the trial ends on about 23 January 2027.
+- **Out-of-pocket spending:** $0.
+- **Rollback:** the procedure in section 0a is unchanged. It was not used.
+
+### Manual verification still needed
+1. **Real microphone (voice Ask the Match).** In desktop Chrome or Edge:
+   1. Sign in, open the demo match, then Ask the Match.
+   2. Click **Speak** and allow the microphone.
+   3. Say "What is the score?". The words appear in the question box.
+   4. Edit the text, then click **Ask**.
+   5. Click **Read aloud** and check that the answer is spoken.
+   6. Reset the site's microphone permission to **Block**, click **Speak** again, and check that the message suggests typing instead.
+   7. In Firefox (no speech recognition), clicking **Speak** shows "Voice input is not supported by this browser."
+2. **Installation from the browser's install prompt.** Chromium reports the app installable. Installing it on a phone has not been tried.
+
 ## 1. Architecture
 
 ```
