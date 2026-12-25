@@ -5,7 +5,7 @@ Krikbuzz Live is a production-oriented MERN cricket match centre. It includes JW
 **Live:** https://krikbuzz-live-chi-gilt.vercel.app
 
 - API health: https://backend-production-1b918b30.up.railway.app/api/health
-- Hosting: Vercel (frontend), Railway (backend, single-instance mode) and MongoDB Atlas (database). See [DEPLOYMENT.md](DEPLOYMENT.md#0-live-production-deployment-24-december-2026) for the deployment record, verification results and limitations.
+- Hosting: Vercel (frontend), Railway (backend, two replicas in distributed mode with a private Railway Redis since 25 December 2026) and MongoDB Atlas (database). See [DEPLOYMENT.md](DEPLOYMENT.md#0-live-production-deployment-24-december-2026) for the deployment record, verification results and limitations.
 
 ## Features
 
@@ -19,7 +19,7 @@ Krikbuzz Live is a production-oriented MERN cricket match centre. It includes JW
 - **PWA:** installable, with a saved scorecard that works offline and catches up on reconnect.
 - **Wicket push notifications** through Web Push (VAPID).
 - **Voice:** speak a question to Ask the Match, and have answers read aloud (Web Speech API).
-- **Scaling:** Redis leadership, fencing, Pub/Sub fan-out and shared rate limits for running several API instances (`RUNTIME_MODE=distributed`). This was verified locally with two instances. Production runs one instance without Redis.
+- **Scaling:** Redis leadership, fencing, Pub/Sub fan-out and shared rate limits for running several API instances (`RUNTIME_MODE=distributed`). Verified locally with two instances, and in production with two Railway replicas since 25 December 2026 (see Part 2 below).
 
 ## AI provider reliability
 
@@ -85,7 +85,7 @@ These are from the deployed site, taken on 24 December 2026.
 - Node.js 22.x (pinned in `engines`)
 - npm
 - MongoDB Atlas connection string (or a local MongoDB instance)
-- For distributed mode only: a TLS Redis endpoint (`rediss://`) with Lua scripting and Pub/Sub, for example Upstash Redis (verified with Upstash, Redis 8.4). With `RUNTIME_MODE=single-instance` no Redis is needed.
+- For distributed mode only: a TLS Redis endpoint (`rediss://`), or plain `redis://` on a Railway private-network host (`*.railway.internal`), with Lua scripting and Pub/Sub, for example Upstash Redis (verified with Upstash, Redis 8.4). With `RUNTIME_MODE=single-instance` no Redis is needed.
 
 ## Setup
 
@@ -572,3 +572,46 @@ Verification on 24 December 2026, local machine (isolated MongoDB databases, moc
   - There were no page errors.
   - The Commentary tab is a paged history list. It loads when opened or filtered, not on every ball.
 - **M6 (AI commentary):** partial. AI commentary works, but the free Groq quota covers well under 1% of deliveries.
+
+## Part 2: live Commentary tab and production Redis scaling (25 December 2026)
+
+### Live Commentary tab
+- **Live updates:** the Commentary tab now updates from the existing WebSocket stream. It uses no polling, no second socket and no extra AI requests.
+  - New deliveries appear at the top as they are bowled.
+  - A deterministic line is replaced in place when its `commentary_update` arrives with the AI version.
+- **Kept behaviour:** the active filter (all, boundaries, wickets, extras), "Load older" pagination, ordering (newest first, de-duplicated by `seq`) and the reader's scroll position are kept.
+- **After a reconnect:** missed lines are fetched once with `commentary?since=`.
+- **Labels:** each line is labelled "AI-assisted", "Verified fallback" or "Generating…".
+- **Verification:** the browser check passed 11/11 on the deployed site. While the tab stayed open it went from 21 to 24 lines, with 0 commentary REST requests in 10 s, 1 socket, and the wickets filter holding for live additions. "Load older" gave 41 lines. The scroll anchor moved 1 px. After an offline reconnect: +7 lines, 0 duplicates, newest seq equal to the scoreboard.
+- The helper logic is covered by `client/tests/commentaryFeed.test.js` (6 tests).
+
+### Production distributed mode
+The live backend now runs **two Railway replicas in `RUNTIME_MODE=distributed`**. They coordinate through a private Railway Redis service (`redis.railway.internal`, no public exposure). The public URLs are unchanged. Setup, measurements, cost and rollback are in [DEPLOYMENT.md section 0a](DEPLOYMENT.md#0a-distributed-production-mode-25-december-2026).
+
+- **Instance identity:** each replica appends `RAILWAY_REPLICA_ID` to `INSTANCE_ID`, so replicas sharing one configuration still have unique identities (`server/src/utils/instanceId.js`).
+- **Redis URL rule:** `REDIS_URL` must be `rediss://` (TLS). The one exception is plain `redis://` to a `*.railway.internal` host on Railway's private network. Look-alike hosts are rejected (`server/tests/runtimeMode.test.js`).
+- **Provider choice:**
+  - Upstash free (500K commands a month) would last about 2 days at the measured 6.7M commands a month.
+  - Redis Cloud free has no TLS.
+  - Railway Redis has no command quota and costs about $0.40 a month in memory and CPU.
+- **Verified in production** (from outside Railway, using the admin operations endpoint and real WebSocket clients):
+  - two instance IDs and one leader in every sample
+  - clients connected to both replicas
+  - 0 missing, duplicate or out-of-order deliveries
+  - latency: average 247 ms, P95 277 ms
+  - controlled failover (a deployment restart): a new leader with a higher fence; ball generation paused for 15–18 s; every client reconnected and replayed with no gaps
+  - Redis restart survived with no disconnects
+  - the shared chat limit was enforced exactly once across replicas
+  - chat and predictions consistent and de-duplicated across replicas
+  - database integrity intact
+  - the temporary test account and its data were deleted
+- **Not verified in production:** killing a single replica, because Railway has no API for it and per-replica SSH needs an account SSH key. That case is covered locally by `npm run verify:distributed` (40/40; failover 12.8 s). The Ask the Match and authentication limits were also verified only locally with a mocked AI provider, to avoid using real Groq quota or locking out the IP.
+- **Limits:**
+  - **Cost:** two replicas cost about $7 a month at the measured usage, so the $5 trial credit runs out around mid-January 2027.
+  - **After the trial:** Railway's Free plan allows 1 replica per service, so keeping two replicas needs Hobby ($5 a month), which requires the owner's approval.
+  - **Rollback:** switching back to single-instance mode is documented and takes about a minute.
+- **Tests:**
+  - server: 191 passed, 3 skipped (a full serial run). Two parallel runs each had timing-only failures (a 5 s test timeout and a latency check under load) that pass when the suites run on their own.
+  - live Redis integration: 3 of 3 (isolated prefix)
+  - client: 16 of 16
+  - production build: passes

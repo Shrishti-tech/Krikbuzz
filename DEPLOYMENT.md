@@ -1,6 +1,6 @@
 # Krikbuzz Live — Production Deployment Guide
 
-This guide covers deploying the frontend to Vercel and the backend to an always-running Node.js host, using MongoDB Atlas, Upstash Redis, Groq and Web Push (VAPID). Every setting below comes from this repository. Values in `<angle brackets>` are placeholders: replace them with your real values, and never commit them.
+This guide covers deploying the frontend to Vercel and the backend to an always-running Node.js host, using MongoDB Atlas, Redis (a private Railway Redis service in production; Upstash for the isolated local tests), Groq and Web Push (VAPID). Every setting below comes from this repository. Values in `<angle brackets>` are placeholders: replace them with your real values, and never commit them.
 
 - Repository: `https://github.com/Shrishti-tech/Krikbuzz`
 - Branch: `main`
@@ -11,11 +11,11 @@ This guide covers deploying the frontend to Vercel and the backend to an always-
 | | |
 | --- | --- |
 | Frontend | https://krikbuzz-live-chi-gilt.vercel.app (Vercel Hobby, project `krikbuzz-live`, root `client`, connected to GitHub `main`, so every push deploys) |
-| Backend | https://backend-production-1b918b30.up.railway.app (Railway project `krikbuzz-live`, service `backend`, region Amsterdam `ams`, 1 replica) |
+| Backend | https://backend-production-1b918b30.up.railway.app (Railway project `krikbuzz-live`, service `backend`, region Amsterdam `ams`, **2 replicas** since 25 December 2026; see section 0a) |
 | Health | https://backend-production-1b918b30.up.railway.app/api/health returns `{"status":"ok"}` |
 | WebSocket | `wss://backend-production-1b918b30.up.railway.app/ws?matchId=demo&since=0` (accepts only the frontend origin) |
 | Database | MongoDB Atlas M0, project `Krikbuzz Live`, cluster `krikbuzz-live` (AWS Frankfurt `EU_CENTRAL_1`), database `krikbuzz`. The user `krikbuzz-app` has `readWrite@krikbuzz` only. Network access `0.0.0.0/0`, because Railway's free and trial plans have no static outbound IP. |
-| Runtime | `RUNTIME_MODE=single-instance` (no Redis). This deployment does **not** demonstrate live multi-instance scaling; the distributed Redis mode is unchanged in the code (section 5). |
+| Runtime | `RUNTIME_MODE=distributed` since 25 December 2026: two replicas, with a private Railway Redis service (section 0a). From 24 to 25 December it ran in `single-instance` mode. |
 | AI | Groq free tier, `openai/gpt-oss-120b`. `AI_REQUESTS_PER_MINUTE=10`, `AI_DAILY_RESERVE=60` |
 | Push | The existing VAPID key pair. `VAPID_SUBJECT` is the frontend URL. |
 
@@ -71,12 +71,80 @@ Run against the deployed URLs from outside both platforms, in headless Microsoft
 
 **Operator actions and limits**
 1. **Railway trial.** The workspace is on Railway's 30-day trial, created on 24 December 2026, with a $5 credit and no card. When the trial ends or the credit runs out, Railway stops the deployment. Before about 23 January 2027, choose the **Free** plan ($0, $5 a month of credit) or Hobby ($5 a month) in the Railway dashboard, then redeploy.
-   - On Free, services sleep after 5–10 minutes with no outbound traffic. The simulator writes to MongoDB every 3 seconds, which Railway counts as outbound traffic, so it should stay awake. Free also limits a service to 0.5 GB of RAM.
+   - On Free, services sleep after 5–10 minutes with no outbound traffic. The simulator writes to MongoDB every 3 seconds, which Railway counts as outbound traffic, so it should stay awake. Free also limits a service to 0.5 GB of RAM and **1 replica**, so distributed mode with 2 replicas needs Hobby after the trial (section 0a).
 2. **GitHub auto-deploy for the backend (optional).** Railway can't see the repository until you install the Railway GitHub app with access to `Shrishti-tech/Krikbuzz` (https://github.com/apps/railway-app/installations/new). Then run `railway service source connect --repo Shrishti-tech/Krikbuzz --branch main --service backend`. Until then, redeploy the backend from a clean checkout with `railway up --ci --service backend`.
 3. **Railway configuration.** Done: the settings above now live on the service, and `railway.json` was removed from the repository. Change them in the service settings in the Railway dashboard. Even if two deployments ever overlapped, each ball is committed only when the stored sequence matches (`MATCH_STATE_CONFLICT` otherwise), and `{matchId, seq}` is a unique index, so a second simulator cannot write duplicate balls.
 4. **Groq quota.** The free quota (reported as 10 requests a minute and 100 a day) gives about 30–40 AI commentary requests a day. Each request usually covers one or two deliveries, which is well under 1% of the roughly 28,800 deliveries a day. No secondary AI provider is configured, so failover is not active in production. Background work is limited to two thirds of each minute, with one slot kept for innings summaries. Commentary stops when 60 daily requests remain, summaries when 30 remain, and the rest are kept for moderation and Ask the Match. After that, commentary and summaries use labelled fallbacks. If the daily quota runs out completely, chat returns 503 until it resets. Continuous AI commentary on every ball needs paid capacity (section 6), which is not enabled.
 5. **Storage.** Atlas M0 (512 MB) grows by about 11 MB a day from ball history (section 4).
 6. **Region.** The backend runs in Amsterdam and the database in Frankfurt. Railway chooses the region on the free and trial plans.
+
+## 0a. Distributed production mode (25 December 2026)
+
+Since 25 December 2026 the backend runs as **two replicas in distributed mode**, coordinated through a private Railway Redis service in the same project. The public URLs did not change.
+
+**Setup**
+| | |
+| --- | --- |
+| Redis | Railway service `Redis` (image `redis:8.2`, 500 MB volume at `/data`, password set). It has no public domain and no TCP proxy, so it can be reached only on Railway's private network (`redis.railway.internal`, encrypted WireGuard between services). |
+| Backend | `multiRegionConfig: { ams: { numReplicas: 2 } }`. Railway spreads incoming connections randomly across replicas, with no sticky sessions. |
+| Variables | `RUNTIME_MODE=distributed`, `REDIS_URL=${{Redis.REDIS_URL}}` (a Railway reference variable, so the password is never copied), `REDIS_KEY_PREFIX=krikbuzz-prod`, `INSTANCE_ID=railway-ams`. Each replica appends its own `RAILWAY_REPLICA_ID`, giving IDs such as `railway-ams-bb0ca775-c42`. MongoDB, JWT, AI and VAPID settings are unchanged and shared. |
+| TLS rule | `REDIS_URL` must use `rediss://`. The only exception is plain `redis://` to a `*.railway.internal` host, which never leaves the private network. Look-alike hosts such as `redis.railway.internal.example.com` are rejected. |
+
+**Why Railway Redis and not Upstash or Redis Cloud**
+- Distributed mode uses about 156 Redis commands a minute with 2 replicas (measured in production; see below), which is about 6.7 million a month.
+- The Upstash free plan allows 500K a month, enough for about 2 days. Its pay-as-you-go plan would cost about $13 a month.
+- Redis Cloud's free plan has no TLS, so it is excluded.
+- Railway Redis has no command quota. It is billed only for its memory and CPU, about $0.40 a month at the measured 34 MB and 0.003 vCPU.
+
+**How the switch was made (no uncoordinated simulators)**
+1. The new code was deployed first, still in single-instance mode. The old code would have rejected the private-network URL.
+2. The distributed variables were set with `--skip-deploys`.
+3. The replica count was set to 2.
+4. A single `railway up` replaced the single instance (deployment overlap 0) with two distributed replicas.
+5. Exactly one replica took the Redis lease, with fence 2. A replica that loses the lease cannot commit a ball: MongoDB fencing, commits conditional on `currentSeq`, and the unique `{matchId, seq}` index all prevent it. The switch paused ball generation for 14.2 s.
+
+**Production verification (25 December 2026, run from outside Railway)**
+| Check | Result |
+| --- | --- |
+| Two instances, one leader | Both replica IDs seen through `/api/admin/operations`, with exactly one `leader=true` in every sample |
+| Clients on different instances | 10 clients: 5 on each replica (8/2 in another run, 5/3 in the chat check) |
+| Cross-instance delivery | 10 clients for 60 s: 210 deliveries, 0 missing, 0 duplicate, 0 out of order. Arrival spread between clients on different replicas: average 16 ms, max 42 ms. |
+| Latency | From the ball's `generatedAt` to arrival at a client outside Railway: average 247 ms, P95 277 ms, max 278 ms. This includes internet transit and any clock offset between the two machines. |
+| Controlled failover | A Railway deployment restart (both replicas restarted, with 10 clients connected). Leadership moved from fence 3 to fence 4, and the longest pause in ball generation was 18.3 s (the first run: 15.1 s, fence 2 to 3). All 10 clients reconnected and replayed. Each received every ball 20345–20390: 0 missing, 0 duplicate, 0 out of order. Railway has no API to restart one replica, and per-replica SSH needs an SSH key on the account, so a single-leader kill was verified only locally (12.8 s, see `npm run verify:distributed`). |
+| Redis outage | The Redis service was restarted with 8 clients connected. It reloaded its keys from the volume, both replicas reconnected on their own, and the leader kept fence 4. There were no client disconnects and 0 missing, duplicate or out-of-order deliveries. One ball was delayed by 5.4 s. |
+| Shared chat limit | 8 concurrent posts spread across both replicas: exactly 5 accepted by the limiter, 3 got 429. These posts were rejected by the built-in rules, so no AI request was made. |
+| Chat | One message (moderated by Groq): received exactly once by all 8 clients on both replicas. Three retries with the same `clientMessageId` were deduplicated (200). History was consistent on every request. |
+| Predictions | 3 concurrent identical submissions: 1 accepted (201), 2 rejected (409). Consistent on every read. |
+| Data integrity | 20,399 balls with no gaps and no duplicate seqs. 61,600 journal events with no duplicate eventSeq. One innings summary per innings. |
+| Test data | One temporary `qa-dist-*@example.test` account, with its 1 chat message and 1 prediction, was deleted afterwards. Production users: 2, as before. |
+
+Ask the Match (10 a minute) and the authentication limit (30 per 15 minutes) share Redis in the same way. They were verified only locally, with a mocked AI provider (`npm run verify:distributed`, 40/40 checks). Testing them in production would have used real Groq quota or locked the IP out for 15 minutes.
+
+**Redis command consumption (production, 2 replicas)**
+| Source | Commands a minute |
+| --- | --- |
+| Event publishing (about 3 events a ball: the ball, its commentary update, and related events) | about 60 |
+| AI admission, release and daily-budget scripts | about 40 |
+| Leader lease renewal | about 20 |
+| Lease and acquire attempts (both replicas) | about 40 |
+| **Total** | **about 156 a minute: about 9.4K an hour, 225K a day, 6.7M a month** |
+
+Each delivery causes about 5–6 commands. The rest is background coordination that runs whether or not balls are being delivered. On Railway Redis the number of commands has no effect on cost, so the command paths were not changed this late in the project. The simulator still produces one ball every 3 s.
+
+**Resource use and cost with 2 replicas**
+- **Backend (both replicas together):** about 0.54 GB of memory (peak 0.79 GB during the deploy) and 0.07 vCPU. Each Node process uses about 116–121 MB RSS.
+- **Redis:** about 34 MB of memory and 0.003 vCPU.
+- **Estimated cost:** about $0.24 a day (about $7 a month) at Railway's rates. It is still covered by the trial credit: about $0.09 of the $5 had been used by 25 December.
+- **The credit will not last the full 30 days at this rate.** At about $0.24 a day, the remaining credit runs out around 13–14 January 2027, before the trial ends on about 23 January.
+- **After the trial**, the Free plan allows only 1 replica per service (and 0.5 GB of RAM). Keeping 2 replicas needs Hobby ($5 a month, including $5 of usage). That is a paid decision for the operator and is not enabled.
+
+**Rollback to single-instance mode (about 1 minute)**
+```sh
+railway variable set RUNTIME_MODE=single-instance --service backend --skip-deploys
+railway api 'mutation { serviceInstanceUpdate(serviceId:"<backend service id>", environmentId:"<environment id>", input:{ multiRegionConfig: { ams: { numReplicas: 1 } } }) }'
+railway up --ci --service backend
+```
+`REDIS_URL` can stay set, because single-instance mode ignores Redis. The `Redis` service can then be removed in the dashboard to stop its (small) cost.
 
 ## 1. Architecture
 
@@ -239,13 +307,13 @@ Do not set `GROQ_API_BASE_URL` in production; the default is the Groq API. It ex
 
 | | Single-instance (`RUNTIME_MODE=single-instance`) | Distributed (`RUNTIME_MODE=distributed`) |
 | --- | --- | --- |
-| Redis | Not used | Required: Upstash over TLS, with startup checks |
+| Redis | Not used | Required, with startup checks. Use `rediss://` (TLS) for an external provider; plain `redis://` is accepted only for a `*.railway.internal` private-network host. Production uses Railway Redis (section 0a). |
 | Backend instances | **Exactly one.** Never run two against the same database: each would run its own simulator. | 1 or more. One simulator leader, chosen by a Redis lease, with MongoDB fencing against stale leaders. |
 | Live updates | WebSocket from the single process | Redis Pub/Sub carries events across instances |
 | Rate limits, AI budget, match locks | In-process | Shared through Redis |
 | Push deduplication | MongoDB unique job keys | MongoDB unique job keys |
 | Failover | None. Restarting the process resumes from MongoDB. | About 12–16 s in local tests (leader killed, follower takes over without losing balls) |
-| Redis commands | 0 | Measured: about 144K a day for 1 instance with AI commentary off; about 291K a day for 2 instances with AI commentary on |
+| Redis commands | 0 | Measured: about 144K a day for 1 instance with AI commentary off; about 291K a day for 2 instances with AI commentary on (local); about 225K a day for 2 production replicas (section 0a) |
 
 Everything else works the same in both modes: the always-live simulator, persistent scoring, WebSocket replay, predictions, leaderboard, chat, AI features, push and the admin page.
 
@@ -254,7 +322,7 @@ If Redis fails at startup in distributed mode, the backend exits with an error. 
 **Upstash free plan**
 - The plan allows 500K commands a month.
 - That lasts about 3.5 days with 1 distributed instance (AI off), or about 1.7 days with 2 instances (AI on).
-- So continuous distributed mode needs a paid Upstash plan, which is your decision.
+- So continuous distributed mode needs a paid Upstash plan. Production therefore uses Railway Redis instead (section 0a). Upstash is still used for the isolated local tests.
 - Single-instance mode on the free tiers is a valid production setup, but it does not demonstrate running two instances.
 
 **Upstash settings for distributed mode**
