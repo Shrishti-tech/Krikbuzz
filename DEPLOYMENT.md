@@ -19,6 +19,8 @@ This guide covers deploying the frontend to Vercel and the backend to an always-
 | AI | Groq free tier, `openai/gpt-oss-120b`. `AI_REQUESTS_PER_MINUTE=10`, `AI_DAILY_RESERVE=60` |
 | Push | The existing VAPID key pair. `VAPID_SUBJECT` is the frontend URL. |
 
+The backend also accepts optional Gemini, OpenRouter or OpenAI-compatible provider credentials. Provider keys remain server-only; configure `AI_PRIMARY_PROVIDER` and `AI_SECONDARY_PROVIDER` only when valid credentials have been added. No provider account, API key or paid plan is created by repository code.
+
 **Configuration in use**
 - The deploy settings are stored on the Railway service itself (set through the Railway API, so no `railway.json` or config-as-code file is involved, and the 2027-01-01 `railway.json` cutoff does not affect this deployment):
   - start command `npm start`; build command `echo Backend has no build step`

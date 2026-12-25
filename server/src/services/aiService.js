@@ -42,12 +42,43 @@ class AiService {
       rateLimited: 0,
       inFlight: 0,
       queued: 0,
-      latencyMs: { commentary: 0, ask: 0, moderation: 0, summary: 0 }
+      latencyMs: { commentary: 0, ask: 0, moderation: 0, summary: 0 },
+      providerRequests: {},
+      providerFailures: {},
+      providerFailovers: 0,
+      lastProviderUsed: null
     };
   }
 
   isConfigured() {
-    return this.env.AI_ENABLED && Boolean(this.env.GROQ_API_KEY);
+    return this.env.AI_ENABLED !== false &&
+      Boolean(this.providerConfig(this.primaryProvider())?.apiKey);
+  }
+
+  primaryProvider() {
+    return this.env.AI_PRIMARY_PROVIDER || "groq";
+  }
+
+  providerConfig(name) {
+    name = name || "groq";
+    if (name === "groq") return { apiKey: this.env.GROQ_API_KEY, model: this.env.GROQ_MODEL, baseUrl: this.env.GROQ_API_BASE_URL || "https://api.groq.com/openai/v1" };
+    if (name === "gemini") return { apiKey: this.env.GEMINI_API_KEY, model: this.env.GEMINI_MODEL, baseUrl: this.env.GEMINI_API_BASE_URL || "https://generativelanguage.googleapis.com/v1beta/openai" };
+    if (name === "openrouter") return { apiKey: this.env.OPENROUTER_API_KEY, model: this.env.OPENROUTER_MODEL, baseUrl: this.env.OPENROUTER_API_BASE_URL || "https://openrouter.ai/api/v1" };
+    if (name === "openai-compatible") return { apiKey: this.env.OPENAI_COMPATIBLE_API_KEY, model: this.env.OPENAI_COMPATIBLE_MODEL, baseUrl: this.env.OPENAI_COMPATIBLE_API_BASE_URL };
+    return null;
+  }
+
+  providers() {
+    const names = [this.primaryProvider(), this.env.AI_SECONDARY_PROVIDER === "none" || !this.env.AI_SECONDARY_PROVIDER ? null : this.env.AI_SECONDARY_PROVIDER].filter(Boolean);
+    return [...new Set(names)].map((name) => {
+      const config = this.providerConfig(name);
+      return { name, configured: Boolean(config?.apiKey && config?.baseUrl), model: config?.model || null };
+    });
+  }
+
+  taskModel(task) {
+    const key = { commentary: "AI_COMMENTARY_MODEL", moderation: "AI_MODERATION_MODEL", ask: "AI_ASK_MODEL", summary: "AI_SUMMARY_MODEL" }[task];
+    return this.env[key] || null;
   }
 
   setCoordinator(coordinator) {
@@ -101,7 +132,16 @@ class AiService {
     return {
       enabled: this.env.AI_ENABLED,
       configured: this.isConfigured(),
-      model: this.env.GROQ_MODEL,
+      primaryProvider: this.primaryProvider(),
+      secondaryProvider: this.env.AI_SECONDARY_PROVIDER === "none" ? null : this.env.AI_SECONDARY_PROVIDER,
+      providers: this.providers(),
+      model: this.taskModel("commentary") || this.providerConfig(this.primaryProvider())?.model || null,
+      taskModels: {
+        commentary: this.taskModel("commentary") || this.providerConfig(this.primaryProvider())?.model || null,
+        moderation: this.taskModel("moderation") || this.providerConfig(this.primaryProvider())?.model || null,
+        ask: this.taskModel("ask") || this.providerConfig(this.primaryProvider())?.model || null,
+        summary: this.taskModel("summary") || this.providerConfig(this.primaryProvider())?.model || null
+      },
       moderationEnabled: this.env.AI_CHAT_MODERATION_ENABLED,
       commentaryEnabled: this.env.AI_COMMENTARY_ENABLED !== false,
       requestsPerMinuteLimit: this.requestsPerMinute() || null,
@@ -111,6 +151,10 @@ class AiService {
       sharedCoordinator: Boolean(this.coordinator),
       inFlight: this.metrics.inFlight,
       queued: this.metrics.queued,
+      providerRequests: this.metrics.providerRequests,
+      providerFailures: this.metrics.providerFailures,
+      providerFailovers: this.metrics.providerFailovers,
+      lastProviderUsed: this.metrics.lastProviderUsed,
       requests: this.metrics.requests,
       failures: this.metrics.failures,
       rejected: this.metrics.rejected,
@@ -204,7 +248,7 @@ class AiService {
     this.metrics.requestsByTask = this.metrics.requestsByTask || {};
     this.metrics.requestsByTask[request.task] = (this.metrics.requestsByTask[request.task] || 0) + 1;
     try {
-      return await this.callGroq(request);
+      return await this.callProvider(request);
     } catch (error) {
       this.metrics.failures += 1;
       throw error;
@@ -219,9 +263,12 @@ class AiService {
   }
 
   buildBody(request) {
-    const reasoning = /^openai\/gpt-oss/.test(this.env.GROQ_MODEL);
+    const provider = request.provider || this.primaryProvider();
+    const config = this.providerConfig(provider);
+    const model = request.model || this.taskModel(request.task) || config?.model;
+    const reasoning = provider === "groq" && /^openai\/gpt-oss/.test(model || "");
     return {
-      model: this.env.GROQ_MODEL,
+      model,
       temperature: 0.2,
       // Reasoning models spend completion tokens on hidden reasoning; keep it short and
       // add headroom so the JSON answer is not truncated.
@@ -286,6 +333,92 @@ class AiService {
         if (choice?.finish_reason === "length") throw new Error("Groq response was truncated by the token limit.");
         const content = choice?.message?.content;
         if (typeof content !== "string") throw new Error("Groq returned an empty response.");
+        return JSON.parse(content);
+      } catch (error) {
+        lastError = error;
+        if (attempt === 0 && (error.name === "AbortError" || error.code === "ECONNRESET" || error.code === "ETIMEDOUT")) continue;
+        throw error;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    throw lastError;
+  }
+
+  async callProvider(request) {
+    const candidates = [this.primaryProvider(),
+      this.env.AI_SECONDARY_PROVIDER === "none" ? null : this.env.AI_SECONDARY_PROVIDER].filter(Boolean);
+    let lastError;
+    for (let index = 0; index < candidates.length; index += 1) {
+      const provider = candidates[index];
+      const config = this.providerConfig(provider);
+      if (!config?.apiKey || !config?.baseUrl) continue;
+      if (index > 0) this.metrics.providerFailovers += 1;
+      const providerRequest = {
+        ...request,
+        provider,
+        model: this.taskModel(request.task) || config.model
+      };
+      this.metrics.providerRequests[provider] = (this.metrics.providerRequests[provider] || 0) + 1;
+      try {
+        const result = await this.callOpenAICompatible(providerRequest);
+        this.metrics.lastProviderUsed = provider;
+        return result;
+      } catch (error) {
+        lastError = error;
+        this.metrics.providerFailures[provider] = (this.metrics.providerFailures[provider] || 0) + 1;
+        if (error.code === "AI_RATE_LIMITED" || error.status === 429 || error.status >= 500 || error.name === "AbortError") continue;
+        break;
+      }
+    }
+    throw lastError || new Error("No AI provider is configured.");
+  }
+
+  async callOpenAICompatible(request) {
+    const config = this.providerConfig(request.provider);
+    let lastError;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), this.env.AI_REQUEST_TIMEOUT_MS);
+      try {
+        const baseUrl = config.baseUrl.replace(/\/+$/, "");
+        const headers = {
+          authorization: `Bearer ${config.apiKey}`,
+          "content-type": "application/json"
+        };
+        if (request.provider === "openrouter") {
+          headers["HTTP-Referer"] = "https://krikbuzz-live-chi-gilt.vercel.app";
+          headers["X-Title"] = "Krikbuzz Live";
+        }
+        const response = await this.fetch(`${baseUrl}/chat/completions`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(this.buildBody(request)),
+          signal: controller.signal
+        });
+        await this.recordProviderHeaders(response);
+        if (!response.ok) {
+          const retryAfter = parseRetryAfter(response);
+          const error = new Error(`${request.provider} returned HTTP ${response.status}.`);
+          error.status = response.status;
+          if (response.status === 429) {
+            this.cooldownUntil = Math.max(this.cooldownUntil, this.now() + (retryAfter || 60) * 1000);
+            this.metrics.rateLimited += 1;
+            error.code = "AI_RATE_LIMITED";
+            error.retryAfter = retryAfter || 60;
+          }
+          if (attempt === 0 && response.status >= 500) {
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            lastError = error;
+            continue;
+          }
+          throw error;
+        }
+        const payload = await response.json();
+        const choice = payload.choices?.[0];
+        if (choice?.finish_reason === "length") throw new Error(`${request.provider} response was truncated.`);
+        const content = choice?.message?.content;
+        if (typeof content !== "string") throw new Error(`${request.provider} returned an empty response.`);
         return JSON.parse(content);
       } catch (error) {
         lastError = error;

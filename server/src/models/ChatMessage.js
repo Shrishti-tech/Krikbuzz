@@ -12,7 +12,7 @@ const chatMessageSchema = new mongoose.Schema(
     clientMessageId: { type: String, trim: true, maxlength: 64, default: undefined },
     moderationStatus: { type: String, enum: ["approved", "rejected"], default: "approved" },
     moderationReason: { type: String, default: null },
-    moderationProvider: { type: String, enum: ["deterministic", "groq"], default: "deterministic" }
+    moderationProvider: { type: String, enum: ["deterministic", "groq", "gemini", "openrouter", "openai-compatible"], default: "deterministic" }
   },
   { timestamps: { createdAt: true, updatedAt: false } }
 );

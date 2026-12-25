@@ -84,7 +84,16 @@ export default function AdminPage() {
               ) : (
                 <><strong>Not used: single-instance mode</strong><p>This instance runs the simulator and delivers events itself; Redis is only required for distributed mode.</p><p>Simulator leader: {data.simulator.leader ? "Yes" : "No"}</p></>
               )}</article>
-              <article className="mc-card"><h2>AI provider</h2><strong>{ai?.configured ? "Configured" : "Not configured"}</strong><p>Model: {ai?.model || "—"} · Shared coordination: {ai?.sharedCoordinator ? "Enabled" : "Disabled"}</p><p>In flight: {ai?.inFlight ?? 0} · Queued: {ai?.queued ?? 0} · Requests this process: {ai?.requests ?? 0}</p><p>AI commentary availability depends on the configured provider quota; deterministic fallbacks remain active.</p></article>
+              <article className="mc-card">
+                <h2>AI providers</h2>
+                <strong>{ai?.configured ? "Configured" : "Not configured"}</strong>
+                <p>Primary: {ai?.primaryProvider || "—"} · Secondary: {ai?.secondaryProvider || "None"} · Last used: {ai?.lastProviderUsed || "—"}</p>
+                <p>Models: commentary {ai?.taskModels?.commentary || ai?.model || "—"} · moderation {ai?.taskModels?.moderation || ai?.model || "—"} · Ask {ai?.taskModels?.ask || ai?.model || "—"} · summary {ai?.taskModels?.summary || ai?.model || "—"}</p>
+                <p>Quota: {ai?.providerDailyRequestsRemaining ?? "Unknown"} daily requests remaining · RPM limit {ai?.requestsPerMinuteLimit || "Unknown"} · last minute {ai?.requestsLastMinute ?? 0}</p>
+                <p>In flight: {ai?.inFlight ?? 0} · Queued: {ai?.queued ?? 0} · Failovers: {ai?.providerFailovers ?? 0} · Errors: {ai?.failures ?? 0} · rate limits: {ai?.rateLimited ?? 0}</p>
+                <p>Commentary: {ai?.commentaryCoverage ?? 0}% AI · {ai?.commentaryFallbackPercentage ?? 0}% deterministic · pending {ai?.commentaryJobs?.pending ?? 0}</p>
+                <p>Summaries: ready {ai?.summaryJobs?.ready ?? 0} · fallback {ai?.summaryJobs?.fallback ?? 0} · pending {ai?.summaryJobs?.pending ?? 0}</p>
+              </article>
               <article className="mc-card"><h2>Push notifications</h2><strong>{data.push.enabled ? "Configured" : "Not configured"}</strong><p>Wicket notifications are sent asynchronously to subscribed fans.</p></article>
             </section>
             <p className="operations-scope"><Activity size={14} /> Counters shown here are for this server process; they are not aggregated across all instances.</p>

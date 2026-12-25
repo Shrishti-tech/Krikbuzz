@@ -26,7 +26,7 @@ const ballSchema = new mongoose.Schema({
   generatedAt: { type: Number, default: null },
   commentary: { type: String, default: null, maxlength: 500 },
   commentaryStatus: { type: String, enum: ["pending", "ready", "fallback"], default: "pending" },
-  commentaryProvider: { type: String, enum: ["groq", "deterministic"], default: null },
+  commentaryProvider: { type: String, enum: ["groq", "gemini", "openrouter", "openai-compatible", "deterministic"], default: null },
   commentaryModel: { type: String, default: null },
   commentaryUpdatedAt: { type: Date, default: null },
   createdAt: { type: Date, default: Date.now }

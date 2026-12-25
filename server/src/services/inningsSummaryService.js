@@ -83,7 +83,7 @@ async function createForCompletedInnings({ matchId, matchCycle, innings, sourceS
   const facts = buildSummaryFacts(balls, match);
   let result;
   let status = "ready";
-  let provider = "groq";
+  let provider = aiService.status().lastProviderUsed || aiService.env.AI_PRIMARY_PROVIDER;
   let model = aiService.env.GROQ_MODEL;
   try {
     result = await generateInningsSummary(facts.facts);

@@ -184,7 +184,7 @@ router.post("/:id/chat", authenticate, asyncHandler(async (req, res) => {
         error.reason = aiModeration.reason || "other";
         throw error;
       }
-      moderationProvider = "groq";
+      moderationProvider = aiService.status().lastProviderUsed || aiService.env.AI_PRIMARY_PROVIDER;
     } catch (error) {
       if (error.status === 422) throw error;
       const unavailable = new Error("Chat moderation is temporarily unavailable. Please try again.");

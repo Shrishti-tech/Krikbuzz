@@ -1,7 +1,7 @@
 const Ball = require("../models/Ball");
 const Match = require("../models/Match");
 const { aiService } = require("./aiService");
-const { generateCommentary, fallbackCommentary } = require("./aiContentService");
+const { generateCommentary, generateCommentaryBatch, fallbackCommentary } = require("./aiContentService");
 
 function commentaryFacts(ball, match) {
   const team = match?.teams?.[(ball.innings - 1) % 2]?.name || "Batting side";
@@ -34,7 +34,7 @@ async function processBall(matchId, seq, webSocketServer) {
   const facts = commentaryFacts(ball, match);
   let commentary;
   let status = "ready";
-  let provider = "groq";
+  let provider = aiService.status().lastProviderUsed || aiService.env.AI_PRIMARY_PROVIDER;
   let model = aiService.env.GROQ_MODEL;
   try {
     commentary = await generateCommentary(facts);
@@ -70,20 +70,62 @@ async function processBall(matchId, seq, webSocketServer) {
 function enqueueCommentary(delivery, webSocketServer) {
   if (!delivery || delivery.type !== "ball" || !aiService.commentaryActive()) return;
   setImmediate(() => {
-    processBall(delivery.matchId, delivery.seq, webSocketServer)
+    processBatch(delivery.matchId, webSocketServer)
       .catch((error) => console.error("Commentary processing failed:", error.message));
   });
 }
 
 async function recoverPendingCommentary(webSocketServer) {
   const pending = await Ball.find({ commentaryStatus: "pending" }).select("matchId seq").sort({ seq: 1 }).lean();
-  for (const ball of pending) {
-    setImmediate(() => {
-      processBall(ball.matchId, ball.seq, webSocketServer)
-        .catch((error) => console.error("Recovered commentary processing failed:", error.message));
-    });
+  const matchIds = [...new Set(pending.map((ball) => ball.matchId))];
+  for (const matchId of matchIds) {
+    await processBatch(matchId, webSocketServer);
   }
   return pending.length;
 }
 
-module.exports = { enqueueCommentary, recoverPendingCommentary, processBall };
+async function processBatch(matchId, webSocketServer) {
+  const pending = await Ball.find({ matchId, commentaryStatus: "pending" }).sort({ seq: 1 }).limit(20).lean();
+  if (!pending.length) return [];
+  const match = await Match.findOne({ matchId }).select("teams").lean();
+  const batch = pending.map((ball) => ({ seq: ball.seq, facts: commentaryFacts(ball, match) }));
+  let lines;
+  try {
+    lines = await generateCommentaryBatch(batch);
+  } catch (error) {
+    lines = batch.map((item) => ({
+      seq: item.seq,
+      commentary: fallbackCommentary(item.facts),
+      fallback: true
+    }));
+  }
+  const processed = [];
+  for (const line of lines) {
+    const original = pending.find((ball) => ball.seq === line.seq);
+    if (!original) continue;
+    const fallback = Boolean(line.fallback);
+    const provider = fallback ? "deterministic" : (aiService.status().lastProviderUsed || aiService.env.AI_PRIMARY_PROVIDER);
+    const model = fallback ? null : aiService.taskModel("commentary") || aiService.providerConfig(aiService.env.AI_PRIMARY_PROVIDER)?.model || null;
+    const updated = await Ball.findOneAndUpdate(
+      { matchId, seq: line.seq, commentaryStatus: "pending" },
+      { $set: { commentary: line.commentary, commentaryStatus: fallback ? "fallback" : "ready", commentaryProvider: provider, commentaryModel: model, commentaryUpdatedAt: new Date() } },
+      { returnDocument: "after" }
+    ).lean();
+    if (updated && webSocketServer) {
+      await webSocketServer.broadcast({
+        type: "commentary_update",
+        matchId,
+        seq: updated.seq,
+        matchCycle: updated.matchCycle,
+        innings: updated.innings,
+        commentary: updated.commentary,
+        commentaryStatus: updated.commentaryStatus,
+        provider: updated.commentaryProvider
+      });
+    }
+    processed.push(updated || original);
+  }
+  return processed;
+}
+
+module.exports = { enqueueCommentary, recoverPendingCommentary, processBall, processBatch };

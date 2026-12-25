@@ -23,6 +23,44 @@ function providerResponse(content = '{"ok":true}') {
 }
 
 describe("Phase 5 AI request controls", () => {
+  test("fails over from a rate-limited primary provider to a configured secondary", async () => {
+    const fetch = jest.fn(async (url) => {
+      if (url.includes("groq.com")) {
+        return { ok: false, status: 429, headers: new Headers({ "retry-after": "1" }), json: async () => ({}) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({ choices: [{ message: { content: '{"allowed":true,"reason":null}' } }] })
+      };
+    });
+    const service = new AiService({
+      env: {
+        AI_ENABLED: true,
+        AI_PRIMARY_PROVIDER: "groq",
+        AI_SECONDARY_PROVIDER: "gemini",
+        GROQ_API_KEY: "groq-test",
+        GROQ_MODEL: "groq-test-model",
+        GEMINI_API_KEY: "gemini-test",
+        GEMINI_MODEL: "gemini-test-model",
+        GEMINI_API_BASE_URL: "https://generativelanguage.googleapis.com/v1beta/openai",
+        AI_REQUEST_TIMEOUT_MS: 1000,
+        AI_MAX_CONCURRENCY: 2,
+        AI_MAX_QUEUE: 10,
+        AI_REQUESTS_PER_MINUTE: 10
+      },
+      fetch
+    });
+    await expect(service.completeJson("moderation", { system: "test", user: "{}" })).resolves.toEqual({
+      allowed: true,
+      reason: null
+    });
+    expect(service.status()).toMatchObject({
+      lastProviderUsed: "gemini",
+      providerFailovers: 1
+    });
+  });
   test("bounds queued work and preserves higher priority for waiting requests", async () => {
     let releaseFirst;
     let calls = 0;

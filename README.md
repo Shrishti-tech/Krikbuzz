@@ -21,6 +21,12 @@ Krikbuzz Live is a production-oriented MERN cricket match centre. It includes JW
 - **Voice:** speak a question to Ask the Match, and have answers read aloud (Web Speech API).
 - **Scaling:** Redis leadership, fencing, Pub/Sub fan-out and shared rate limits for running several API instances (`RUNTIME_MODE=distributed`). This was verified locally with two instances. Production runs one instance without Redis.
 
+## AI provider reliability
+
+The backend supports an optional primary and secondary OpenAI-compatible provider: Groq, Gemini, OpenRouter or a configured compatible endpoint. Task-specific model overrides are available for commentary, moderation, Ask the Match and innings summaries. Requests use bounded priority queues, timeouts, limited retries, exponential recovery, and provider failover.
+
+Ball commentary is persisted as an independent sequence-mapped update. Pending deliveries are recovered after restart and commentary is processed in batches of up to 20 with response validation before each sequence is persisted and broadcast. No provider failure changes the scoreboard or prevents WebSocket ball delivery. The UI and admin operations page distinguish AI-ready and accurately labelled deterministic fallback content.
+
 ## Stack
 
 | Layer | Technology |
@@ -122,6 +128,10 @@ For production hosting (Vercel frontend, always-on Node backend, MongoDB Atlas, 
 | `AI_CHAT_MODERATION_ENABLED` | No | Enables AI review for chat when Groq is configured; defaults to `true`. Configured moderation fails closed if unavailable. |
 | `GROQ_API_KEY` | For Groq features | Server-only Groq API key; leave blank to run with deterministic fallbacks. |
 | `GROQ_MODEL` | No | Groq model ID; defaults to `openai/gpt-oss-120b` (`llama-3.3-70b-versatile` is no longer offered on current Groq accounts). For `openai/gpt-oss-*` models the server sends `reasoning_effort: "low"` and adds token headroom so JSON output is not truncated. |
+| `AI_PRIMARY_PROVIDER` / `AI_SECONDARY_PROVIDER` | No | Provider failover order: `groq`, `gemini`, `openrouter`, or `openai-compatible`; secondary defaults to `none`. |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | For Gemini failover | Google Gemini API key and model. The Gemini OpenAI-compatible endpoint is used server-side. |
+| `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | For OpenRouter failover | OpenRouter API key and model. |
+| `AI_COMMENTARY_MODEL` / `AI_MODERATION_MODEL` / `AI_ASK_MODEL` / `AI_SUMMARY_MODEL` | No | Optional task-specific model overrides. |
 | `AI_REQUEST_TIMEOUT_MS` | No | Per-attempt provider timeout (1000–30000 ms); defaults to `8000`. |
 | `AI_MAX_CONCURRENCY` | No | Maximum in-flight provider requests; defaults to `6`. |
 | `AI_MAX_QUEUE` | No | Maximum queued provider requests; defaults to `100`. |

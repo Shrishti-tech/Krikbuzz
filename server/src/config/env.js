@@ -48,8 +48,29 @@ const envSchema = z.object({
   AI_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
   AI_CHAT_MODERATION_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
   AI_COMMENTARY_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
+  AI_PRIMARY_PROVIDER: z.enum(["groq", "gemini", "openrouter", "openai-compatible"]).default("groq"),
+  AI_SECONDARY_PROVIDER: z.enum(["none", "groq", "gemini", "openrouter", "openai-compatible"]).default("none"),
   GROQ_API_KEY: z.string().trim().default(""),
   GROQ_MODEL: z.string().trim().min(1).default("openai/gpt-oss-120b"),
+  GEMINI_API_KEY: z.string().trim().default(""),
+  GEMINI_MODEL: z.string().trim().min(1).default("gemini-2.5-flash"),
+  GEMINI_API_BASE_URL: z.string().trim().default("https://generativelanguage.googleapis.com/v1beta/openai").refine((value) => {
+    try { const parsed = new URL(value); return parsed.protocol === "https:" || (parsed.protocol === "http:" && ["127.0.0.1", "localhost"].includes(parsed.hostname)); }
+    catch { return false; }
+  }, "GEMINI_API_BASE_URL must be an https:// URL"),
+  OPENROUTER_API_KEY: z.string().trim().default(""),
+  OPENROUTER_MODEL: z.string().trim().min(1).default("meta-llama/llama-3.3-70b-instruct"),
+  OPENROUTER_API_BASE_URL: z.string().trim().default("https://openrouter.ai/api/v1").refine((value) => {
+    try { const parsed = new URL(value); return parsed.protocol === "https:" || (parsed.protocol === "http:" && ["127.0.0.1", "localhost"].includes(parsed.hostname)); }
+    catch { return false; }
+  }, "OPENROUTER_API_BASE_URL must be an https:// URL"),
+  OPENAI_COMPATIBLE_API_KEY: z.string().trim().default(""),
+  OPENAI_COMPATIBLE_MODEL: z.string().trim().min(1).default(""),
+  OPENAI_COMPATIBLE_API_BASE_URL: z.string().trim().default(""),
+  AI_COMMENTARY_MODEL: z.string().trim().default(""),
+  AI_MODERATION_MODEL: z.string().trim().default(""),
+  AI_ASK_MODEL: z.string().trim().default(""),
+  AI_SUMMARY_MODEL: z.string().trim().default(""),
   AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(8000),
   AI_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(6),
   AI_MAX_QUEUE: z.coerce.number().int().min(1).max(1000).default(100),

@@ -146,7 +146,7 @@ async function ask(matchId, question) {
   }
   try {
     const answer = await answerQuestion(question, facts);
-    return { answer, source: "groq", matchCycle: facts.match.cycle, innings: facts.match.innings, asOfSeq: facts.match.seq };
+    return { answer, source: aiService.status().lastProviderUsed || aiService.env.AI_PRIMARY_PROVIDER, matchCycle: facts.match.cycle, innings: facts.match.innings, asOfSeq: facts.match.seq };
   } catch (error) {
     console.error("Grounded match answer failed:", error.message);
     const unavailable = new Error("The match assistant could not safely answer that question right now.");

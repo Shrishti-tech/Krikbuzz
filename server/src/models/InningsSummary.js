@@ -8,7 +8,7 @@ const inningsSummarySchema = new mongoose.Schema({
   status: { type: String, enum: ["pending", "ready", "fallback"], default: "pending" },
   summary: { type: String, required: true, maxlength: 1200 },
   highlights: { type: [String], default: [] },
-  provider: { type: String, enum: ["groq", "deterministic"], default: "deterministic" },
+  provider: { type: String, enum: ["groq", "gemini", "openrouter", "openai-compatible", "deterministic"], default: "deterministic" },
   model: { type: String, default: null },
   sourceSeq: { type: Number, required: true, min: 1 },
   updatedAt: { type: Date, default: Date.now }
