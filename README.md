@@ -263,6 +263,14 @@ In a parallel Jest run on a 4-core machine, one MongoDB signup test can exceed J
 
 The suites include two 50-client WebSocket load tests. They also cover predictions and chat (concurrency, exactly-once settlement, restart recovery, idempotency) and AI validation and fallbacks.
 
+## AI Usage Log
+
+AI coding tools were used throughout development to assist
+with implementation, debugging, testing and documentation.
+I directed the feature requirements, made technical decisions,
+reviewed implementation results and manually verified the
+application's functionality and deployment.
+
 ## Production verification
 
 Run against the deployed frontend and backend from outside the hosting network on 25 December 2026. The temporary test accounts were deleted afterwards. Full records are in [DEPLOYMENT.md](DEPLOYMENT.md#0b-final-production-verification-25-december-2026).
