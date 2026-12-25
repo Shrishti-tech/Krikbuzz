@@ -1,4 +1,3 @@
-const { randomUUID } = require("crypto");
 const { getEnv } = require("./config/env");
 
 function failStartup(error) {
@@ -36,6 +35,7 @@ const { aiService } = require("./services/aiService");
 const { PushNotificationService } = require("./services/pushNotificationService");
 const PushSubscription = require("./models/PushSubscription");
 const PushNotificationJob = require("./models/PushNotificationJob");
+const { resolveInstanceId } = require("./utils/instanceId");
 
 async function start() {
   const env = getEnv();
@@ -44,7 +44,7 @@ async function start() {
     throw new Error("REDIS_URL is required in distributed runtime mode; choose single-instance explicitly to run without Redis.");
   }
   await connectDatabase(env.MONGODB_URI);
-  const instanceId = env.INSTANCE_ID || randomUUID();
+  const instanceId = resolveInstanceId(env.INSTANCE_ID);
   const prefix = env.REDIS_KEY_PREFIX;
   let redisService = null;
   let leaseManager = null;

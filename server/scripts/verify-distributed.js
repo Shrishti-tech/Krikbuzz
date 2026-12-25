@@ -48,10 +48,18 @@ const mockServer = http.createServer((req, res) => {
       content = /watch your back|worthless/i.test(text) ? { allowed: false, reason: "threatening_content" } : { allowed: true, reason: null };
     } else if (/commentary sentence/.test(system)) {
       task = "commentary";
-      const facts = JSON.parse(user);
-      const key = `${facts.delivery.batsman}|${facts.delivery.over}|${facts.delivery.ball}|${facts.score.legalBalls}|${facts.score.runs}`;
-      mock.commentarySeqs[key] = (mock.commentarySeqs[key] || 0) + 1;
-      content = { commentary: `Mock: ${facts.delivery.batsman} faces ${facts.delivery.bowler}.`, factIds: ["delivery"] };
+      // Commentary is requested in batches: [{ seq, facts }, ...] -> { lines: [{ seq, commentary, factIds }] }.
+      // A single-delivery request (facts object) is still answered in the single-line format.
+      const parsed = JSON.parse(user);
+      const batch = Array.isArray(parsed) ? parsed : [{ seq: null, facts: parsed }];
+      for (const { facts } of batch) {
+        const key = `${facts.delivery.batsman}|${facts.delivery.over}|${facts.delivery.ball}|${facts.score.legalBalls}|${facts.score.runs}`;
+        mock.commentarySeqs[key] = (mock.commentarySeqs[key] || 0) + 1;
+      }
+      const line = (facts) => `Mock: ${facts.delivery.batsman} faces ${facts.delivery.bowler}.`;
+      content = Array.isArray(parsed)
+        ? { lines: batch.map(({ seq, facts }) => ({ seq, commentary: line(facts), factIds: ["delivery"] })) }
+        : { commentary: line(parsed), factIds: ["delivery"] };
     } else if (/Summarize this completed/.test(system)) {
       task = "summary";
       mock.summaries.push(Date.now());

@@ -40,11 +40,16 @@ const envSchema = z.object({
     if (!value) return true;
     try {
       const parsed = new URL(value);
-      return parsed.protocol === "rediss:" && Boolean(parsed.hostname);
+      if (!parsed.hostname) return false;
+      if (parsed.protocol === "rediss:") return true;
+      // Plain redis:// only inside Railway's private network, whose service-to-service traffic is
+      // carried over encrypted WireGuard tunnels and never leaves the project. Every other host,
+      // including any public endpoint, must use TLS.
+      return parsed.protocol === "redis:" && parsed.hostname.endsWith(".railway.internal");
     } catch {
       return false;
     }
-  }, "REDIS_URL must be a TLS rediss:// URL, not a CLI command"),
+  }, "REDIS_URL must be a TLS rediss:// URL (plain redis:// is accepted only for *.railway.internal private-network hosts), not a CLI command"),
   AI_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
   AI_CHAT_MODERATION_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
   AI_COMMENTARY_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
