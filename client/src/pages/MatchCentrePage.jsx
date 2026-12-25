@@ -165,6 +165,13 @@ export default function MatchCentrePage() {
     };
   }, [loadMatch]);
 
+  // The socket can come back without an "online" event (the backend was briefly unavailable
+  // while the browser stayed online, or the page was reloaded offline). Reload the match once
+  // it is Live so offline mode can clear instead of staying on the saved scorecard.
+  useEffect(() => {
+    if (offlineMode && connectionState === "Live" && navigator.onLine && !recoverySnapshotReady) loadMatch();
+  }, [offlineMode, connectionState, recoverySnapshotReady, loadMatch]);
+
   useEffect(() => {
     if (connectionState === "Live" && navigator.onLine && recoverySnapshotReady) {
       setOfflineMode(false);
