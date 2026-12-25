@@ -558,3 +558,17 @@ Verification on 24 December 2026, local machine (isolated MongoDB databases, moc
 - **Remaining limit:** the free Groq quota of 10 requests a minute and 100 a day. Commentary stops when 60 daily requests remain, so it gets about 40 requests a day at most. At one ball every 3 seconds (about 28,800 balls a day), that covers well under 1% of deliveries. Every other delivery shows labelled deterministic commentary.
 - **Failover:** provider failover is covered by unit tests only. Production has no secondary provider configured (`AI_SECONDARY_PROVIDER=none`), so it can't fail over.
 
+
+## Part 1 closure (25 December 2026)
+
+- **Reported server failures:** the reported 8 failures (178 passed, 8 failed, 3 skipped) could not be reproduced, and their logs were not available. On this machine `f08ceaf` passed every test in 3 separate full runs. With MongoDB unreachable, 107 tests fail, so a database outage alone does not explain the report.
+- **Current tests:** server 189 passed, 0 failed, 3 skipped (the live Redis suite); client 10 of 10 passed. The production build passes.
+- **Live scores froze in the browser:** browser verification found that a first visit connected with replay cursors of 0. The server then replayed the whole 7-day event journal (about 56,000 events) and held live events back, so the page showed "Live" while the score stopped moving. The client now connects from the snapshot's position, and the server no longer replays events from before the client's last ball. A regression test covers this.
+- **Verified in the browser on the deployed site:**
+  - The score follows each ball without a reload.
+  - The Overview tab's latest commentary updates on every ball.
+  - Persisted Groq commentary is shown and labelled "AI-assisted"; deterministic lines are labelled "Verified fallback", and no line carries both labels.
+  - AI innings summaries are displayed.
+  - There were no page errors.
+  - The Commentary tab is a paged history list. It loads when opened or filtered, not on every ball.
+- **M6 (AI commentary):** partial. AI commentary works, but the free Groq quota covers well under 1% of deliveries.
