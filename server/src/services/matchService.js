@@ -70,6 +70,12 @@ async function getMatches() {
   return Match.find({}).sort({ matchId: 1 }).lean();
 }
 
+// Journal position of one delivery, or null for unknown or pre-journal deliveries.
+async function getBallEventSeq(matchId, seq) {
+  const ball = await Ball.findOne({ matchId, seq }).select("eventSeq").lean();
+  return Number.isSafeInteger(ball?.eventSeq) ? ball.eventSeq : null;
+}
+
 async function getBalls(matchId, since = 0) {
   if (!await getMatch(matchId)) {
     const error = new Error("Match not found.");
@@ -485,6 +491,7 @@ module.exports = {
   getMatch,
   getMatches,
   getBalls,
+  getBallEventSeq,
   getCommentary,
   getScorecard,
   getAnalytics,

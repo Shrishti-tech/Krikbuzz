@@ -23,8 +23,8 @@ export function useLiveMatch(matchId = "demo") {
       setConnectionState("Catching up");
       const apiUrl = API_URL;
       const state = useLiveMatchStore.getState();
-      const since = state.matchId === matchId ? state.lastSeq : 0;
-      const sinceEvent = state.matchId === matchId ? state.lastEventSeq : 0;
+      let since = state.matchId === matchId ? state.lastSeq : 0;
+      let sinceEvent = state.matchId === matchId ? state.lastEventSeq : 0;
       const reconnectingMatch = state.matchId === matchId && state.lastSeq > 0;
       if (state.matchId !== matchId) {
         useLiveMatchStore.setState({ matchId, scoreboard: null, recentDeliveries: [], lastSeq: 0, lastEventSeq: 0 });
@@ -38,7 +38,12 @@ export function useLiveMatch(matchId = "demo") {
           }
           const watermark = snapshot?.match?.currentSeq;
           if (!reconnectingMatch && Number.isSafeInteger(watermark)) {
-            useLiveMatchStore.setState({ lastSeq: watermark });
+            // A first visit starts from the snapshot's position. Connecting with the stale zero
+            // cursors replays the whole event journal, and live events wait until it finishes.
+            const eventWatermark = Number.isSafeInteger(snapshot.match.eventSeq) ? snapshot.match.eventSeq : 0;
+            since = watermark;
+            sinceEvent = eventWatermark;
+            useLiveMatchStore.setState({ lastSeq: watermark, lastEventSeq: eventWatermark });
           }
           if (reconnectingMatch && Number.isSafeInteger(watermark) && watermark > since) {
             const replayResponse = await fetch(`${apiUrl}/matches/${encodeURIComponent(matchId)}/balls?since=${since}`);

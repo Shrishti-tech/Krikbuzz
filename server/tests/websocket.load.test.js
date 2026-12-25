@@ -27,6 +27,8 @@ jest.mock("../src/services/matchService", () => ({
     }
     return balls;
   }),
+  // The mocked deliveries predate the event journal, so they have no journal position.
+  getBallEventSeq: jest.fn(async () => null),
   buildScoreboard: jest.fn()
 }));
 

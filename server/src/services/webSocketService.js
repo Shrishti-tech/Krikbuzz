@@ -85,6 +85,12 @@ class MatchWebSocketServer {
     try {
       const match = await matchService.getMatch(client.matchId);
       const latestSeq = match ? match.currentSeq : client.since;
+      // Events journalled up to the client's last ball are already reflected in what it holds
+      // (or are recovered over REST), so a stale or zero event cursor must not replay them.
+      if (client.since > 0) {
+        const lastBallEventSeq = await matchService.getBallEventSeq(client.matchId, client.since);
+        if (lastBallEventSeq !== null && lastBallEventSeq > client.lastEventSeq) client.lastEventSeq = lastBallEventSeq;
+      }
       const missed = await matchService.getBalls(client.matchId, client.since);
       for (const ball of missed.filter((entry) => !Number.isSafeInteger(entry.eventSeq))) {
         if (ball.seq <= latestSeq) {

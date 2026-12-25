@@ -641,6 +641,45 @@ describe("fan chat", () => {
   });
 });
 
+describe("WebSocket replay cursor", () => {
+  test("a client that already holds the latest ball is not replayed older journal events, even with a zero event cursor", async () => {
+    const RealtimeEvent = require("../src/models/RealtimeEvent");
+    await createMatch("ws-stale");
+    await deliver("ws-stale", ["dot", "one", "two"]);
+    // Journal: balls 1..3 at event positions 2, 4 and 6, older non-ball events between them, one new event after.
+    for (const [seq, eventSeq] of [[1, 2], [2, 4], [3, 6]]) await Ball.updateOne({ matchId: "ws-stale", seq }, { $set: { eventSeq } });
+    const journal = [
+      [1, { type: "prediction_window", matchId: "ws-stale", note: "old" }],
+      [2, { type: "ball", matchId: "ws-stale", seq: 1 }],
+      [3, { type: "commentary_update", matchId: "ws-stale", seq: 1, note: "old" }],
+      [4, { type: "ball", matchId: "ws-stale", seq: 2 }],
+      [5, { type: "chat_message", matchId: "ws-stale", text: "old" }],
+      [6, { type: "ball", matchId: "ws-stale", seq: 3 }],
+      [7, { type: "chat_message", matchId: "ws-stale", text: "new" }]
+    ];
+    await RealtimeEvent.insertMany(journal.map(([eventSeq, payload]) => ({ matchId: "ws-stale", eventSeq, type: payload.type, payload: { ...payload, eventSeq } })));
+    await Match.updateOne({ matchId: "ws-stale" }, { $set: { eventSeq: 7 } });
+    const http = require("http");
+    const server = http.createServer();
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const socketServer = new MatchWebSocketServer(server);
+    const sent = [];
+    const client = {
+      matchId: "ws-stale", since: 3, sinceEvent: 0, lastSeq: 3, lastEventSeq: 0, seenEvents: new Set(),
+      replaying: true, liveBuffer: [], replayDelivered: new Set(), alive: true,
+      ws: { readyState: WebSocket.OPEN, bufferedAmount: 0, send: (raw) => sent.push(JSON.parse(raw)), close: () => {} }
+    };
+    try {
+      await socketServer.startReplay(client);
+      expect(sent.map((event) => `${event.type}:${event.text || event.note || event.seq}`)).toEqual(["chat_message:new"]);
+    } finally {
+      socketServer.close();
+      socketServer.wss.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
+
 describe("WebSocket replay keeps non-ball events", () => {
   test("chat and prediction events broadcast during replay are delivered, not dropped", async () => {
     await createMatch("ws-buffer");
