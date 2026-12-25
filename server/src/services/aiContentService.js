@@ -68,7 +68,8 @@ async function generateCommentaryBatch(deliveries) {
   const factsBySeq = Object.fromEntries(deliveries.map((ball) => [String(ball.seq), ball.facts]));
   const seqs = deliveries.map((ball) => ball.seq);
   const response = batchCommentaryResponse.safeParse(await aiService.completeJson("commentary", {
-    system: `Write one brief cricket commentary line for each supplied delivery. Use only the supplied facts for that sequence number. Never invent shot types, field placements, emotions, predictions or match conditions. Return only {"lines":[{"seq":<sequence>,"commentary":"<sentence>","factIds":["<known fact id>"]}]} with exactly one line for every sequence: ${seqs.join(", ")}. factIds may cite only IDs from that delivery's facts.`,
+    // Groq's json_object mode rejects (HTTP 400) any request whose messages never mention "JSON".
+    system: `Write one brief cricket commentary sentence for each supplied delivery from its JSON facts only. delivery.over is the over number of the innings (not the bowler's personal over count) and delivery.ball is the ball within that over. Never invent shot types, field placements, emotions, predictions, statistics or match conditions. Return only a JSON object of the form {"lines":[{"seq":<sequence>,"commentary":"<sentence>","factIds":["<id>"]}]} with exactly one line for every sequence: ${seqs.join(", ")}. factIds lists one or more of these fact IDs used for that delivery: ${factIdList(Object.assign({}, ...deliveries.map((ball) => ball.facts)))}.`,
     user: JSON.stringify(deliveries.map((ball) => ({ seq: ball.seq, facts: ball.facts }))),
     maxTokens: 110 * deliveries.length
   }));

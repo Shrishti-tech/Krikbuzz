@@ -25,7 +25,7 @@ Krikbuzz Live is a production-oriented MERN cricket match centre. It includes JW
 
 The backend supports an optional primary and secondary OpenAI-compatible provider: Groq, Gemini, OpenRouter or a configured compatible endpoint. Task-specific model overrides are available for commentary, moderation, Ask the Match and innings summaries. Requests use bounded priority queues, timeouts, limited retries, exponential recovery, and provider failover.
 
-Ball commentary is persisted as an independent sequence-mapped update. Pending deliveries are recovered after restart and commentary is processed in batches of up to 20 with response validation before each sequence is persisted and broadcast. No provider failure changes the scoreboard or prevents WebSocket ball delivery. The UI and admin operations page distinguish AI-ready and accurately labelled deterministic fallback content.
+Ball commentary is persisted as an independent sequence-mapped update. Pending deliveries are recovered after restart and sent to the provider in one request per batch (up to 20 deliveries), with response validation before each sequence is persisted and broadcast. Only one batch per match runs at a time; deliveries that arrive meanwhile go into the next batch. A new batch starts as soon as a delivery arrives, so in live play a batch usually holds one or two deliveries. Larger batches occur only when recovering pending deliveries after a restart. No provider failure changes the scoreboard or prevents WebSocket ball delivery. The UI and admin operations page distinguish AI-ready and accurately labelled deterministic fallback content.
 
 ## Stack
 
@@ -542,3 +542,19 @@ Verification on 24 December 2026, local machine (isolated MongoDB databases, moc
 - **AI quota:** Groq's free quota covers AI commentary for only part of each day. Other balls use labelled deterministic commentary.
 - **Scaling:** distributed Redis mode is verified locally with two instances, not in production.
 - **Voice input:** the controls and browser APIs were checked, but voice input needs a real microphone.
+
+## AI commentary fix (25 December 2026)
+
+- **Problem:** after the batching change (`f08ceaf`), production received no AI commentary. The latest 100 deliveries, and all 397 since the deploy, used the deterministic fallback.
+- **Root cause:** Groq rejected every batch request with HTTP 400: *"'messages' must contain the word 'json' in some form, to use 'response_format' of type 'json_object'."* The batch prompt never mentioned JSON. It also didn't list the allowed fact IDs. The batch path discarded the error without logging it, so it didn't show up in the Railway logs.
+- **Not the cause:** quota. Groq still reported 77 daily requests left, and 0 requests were rate limited. Innings summaries, which use a different prompt, kept succeeding.
+- **Fix:**
+  - The batch prompt mentions JSON and lists the fact IDs.
+  - Real provider failures are logged again.
+  - Only one batch per match runs at a time. The previous code could send two concurrent requests for the same pending deliveries.
+- **Verification:**
+  - A new integration test failed on `f08ceaf` and passes now.
+  - One controlled real Groq batch call returned valid, fact-checked JSON for the right sequence in 728 ms.
+- **Remaining limit:** the free Groq quota of 10 requests a minute and 100 a day. Commentary stops when 60 daily requests remain, so it gets about 40 requests a day at most. At one ball every 3 seconds (about 28,800 balls a day), that covers well under 1% of deliveries. Every other delivery shows labelled deterministic commentary.
+- **Failover:** provider failover is covered by unit tests only. Production has no secondary provider configured (`AI_SECONDARY_PROVIDER=none`), so it can't fail over.
+

@@ -690,6 +690,43 @@ describe("WebSocket replay keeps non-ball events", () => {
       expect(broadcasts.some((event) => event.type === "commentary_update" && event.seq === 1)).toBe(true);
     });
 
+    test("batched AI commentary makes one JSON-mode request and stores each line on its own delivery", async () => {
+      await createMatch("batch-match");
+      const deliveries = await deliver("batch-match", ["four", "dot"]);
+      await Ball.updateMany({ matchId: "batch-match" }, {
+        $set: { commentary: null, commentaryStatus: "pending", commentaryProvider: null }
+      });
+      const configured = jest.spyOn(aiService, "isConfigured").mockReturnValue(true);
+      const requests = [];
+      const provider = jest.spyOn(aiService, "completeJson").mockImplementation(async (task, request) => {
+        requests.push({ task, request });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return { lines: JSON.parse(request.user).map(({ seq }) => ({ seq, commentary: `AI line for delivery ${seq}.`, factIds: ["delivery"] })) };
+      });
+      try {
+        // Two deliveries arriving while a batch is in flight must not send a second request.
+        await Promise.all([
+          commentaryService.processBatch("batch-match", app.locals.webSocketServer),
+          commentaryService.processBatch("batch-match", app.locals.webSocketServer)
+        ]);
+      } finally {
+        provider.mockRestore();
+        configured.mockRestore();
+      }
+      expect(requests).toHaveLength(1);
+      expect(requests[0].task).toBe("commentary");
+      // Groq's json_object mode returns HTTP 400 unless the messages mention JSON.
+      expect(requests[0].request.system).toMatch(/json/i);
+      expect(requests[0].request.system).toContain('"delivery", "score"');
+      expect(JSON.parse(requests[0].request.user).map((item) => item.seq)).toEqual(deliveries.map((item) => item.seq));
+      const stored = await Ball.find({ matchId: "batch-match" }).sort({ seq: 1 }).lean();
+      expect(stored.map((ball) => [ball.seq, ball.commentary, ball.commentaryStatus, ball.commentaryProvider])).toEqual(
+        deliveries.map((item) => [item.seq, `AI line for delivery ${item.seq}.`, "ready", "groq"])
+      );
+      expect(broadcasts.filter((event) => event.type === "commentary_update" && event.matchId === "batch-match").map((event) => event.seq))
+        .toEqual(deliveries.map((item) => item.seq));
+    });
+
     test("answers score questions from the authoritative persisted match state", async () => {
       const response = await request(app).post("/api/matches/phase5-match/ask").send({ question: "What is the current score?" });
       expect(response.status).toBe(200);

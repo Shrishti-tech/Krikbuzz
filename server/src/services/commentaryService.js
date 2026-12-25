@@ -84,7 +84,34 @@ async function recoverPendingCommentary(webSocketServer) {
   return pending.length;
 }
 
+// One batch per match at a time: a delivery that arrives while a batch is in flight is picked up
+// by a follow-up batch, instead of a second concurrent request for the same pending balls.
+const batchState = new Map();
+
 async function processBatch(matchId, webSocketServer) {
+  const state = batchState.get(matchId);
+  if (state) {
+    state.again = true;
+    return state.promise;
+  }
+  const entry = { again: false, promise: null };
+  batchState.set(matchId, entry);
+  entry.promise = (async () => {
+    try {
+      let processed = await runBatch(matchId, webSocketServer);
+      while (entry.again) {
+        entry.again = false;
+        processed = processed.concat(await runBatch(matchId, webSocketServer));
+      }
+      return processed;
+    } finally {
+      batchState.delete(matchId);
+    }
+  })();
+  return entry.promise;
+}
+
+async function runBatch(matchId, webSocketServer) {
   const pending = await Ball.find({ matchId, commentaryStatus: "pending" }).sort({ seq: 1 }).limit(20).lean();
   if (!pending.length) return [];
   const match = await Match.findOne({ matchId }).select("teams").lean();
@@ -93,6 +120,9 @@ async function processBatch(matchId, webSocketServer) {
   try {
     lines = await generateCommentaryBatch(batch);
   } catch (error) {
+    if (aiService.isConfigured() && !["AI_BUDGET", "AI_RATE_LIMITED"].includes(error.code)) {
+      console.error("AI commentary batch used deterministic fallback:", error.message);
+    }
     lines = batch.map((item) => ({
       seq: item.seq,
       commentary: fallbackCommentary(item.facts),
